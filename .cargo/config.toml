@@ -1,0 +1,9 @@
+# Cross-compile static ARM builds with Rust's bundled linker (no C toolchain needed).
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+
+[target.arm-unknown-linux-musleabihf]
+linker = "rust-lld"
+
+[target.armv7-unknown-linux-musleabihf]
+linker = "rust-lld"

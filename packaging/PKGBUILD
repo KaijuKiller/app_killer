@@ -1,0 +1,31 @@
+# Maintainer: kaiju_killer
+# Build from source on Arch Linux / Arch Linux ARM / Manjaro ARM:  makepkg -si
+pkgname=app_killer
+pkgver=0.4.0
+pkgrel=1
+pkgdesc="Terminal application browser for native packages, Flatpaks, AppImages and Snaps"
+arch=('aarch64' 'armv7h' 'x86_64')
+url="https://github.com/KaijuKiller/app_killer"
+license=('MIT' 'Apache-2.0')
+makedepends=('cargo')
+optdepends=('flatpak: install, run and manage Flatpaks'
+            'man-db: show man pages'
+            'curl: Flathub browsing'
+            'util-linux: progress bars for installs (script)')
+source=("$url/releases/download/v$pkgver/app_killer-$pkgver-source.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgname-$pkgver"
+  cargo build --release --locked
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/app_killer "$pkgdir/usr/bin/app_killer"
+  install -Dm644 packaging/app_killer.desktop "$pkgdir/usr/share/applications/app_killer.desktop"
+  install -Dm644 packaging/app_killer.1 "$pkgdir/usr/share/man/man1/app_killer.1"
+  for f in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md packaging/RUST-STD-LICENSES.html; do
+    install -Dm644 "$f" "$pkgdir/usr/share/licenses/$pkgname/$(basename "$f")"
+  done
+}

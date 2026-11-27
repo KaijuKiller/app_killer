@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=app_killer
+GenericName=Application Browser
+Comment=Browse, launch, install and uninstall applications (native, Flatpak, AppImage, Snap)
+Exec=app_killer
+Icon=utilities-terminal
+Terminal=true
+Categories=System;PackageManager;Utility;
+Keywords=apps;flatpak;flathub;appimage;snap;uninstall;
