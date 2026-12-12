@@ -89,13 +89,23 @@ do, app_killer never contacts GitHub.
     Flatpak bundle.
   - If two files suit equally well, it asks which one you want and remembers
     your choice for later updates.
-- **Where it installs.** Everything goes into your home folder, so no `sudo`
-  is needed:
+  - **Show all files** lists everything else too, greyed out with the reason
+    each file can't be used (another CPU or system, another distro's package, a
+    checksum, source code). It also makes your system's own package type
+    selectable (`.deb` on Debian, Ubuntu and Raspberry Pi OS, Arch packages with
+    pacman, `.rpm` with dnf or zypper).
+- **Where it installs.** By default everything goes into your home folder, so
+  no `sudo` is needed:
   - **AppImages** go to `~/Applications`.
   - **Archives and single programs** go to `~/.local/share/app_killer/github/`,
     with a launcher in `~/.local/bin`.
   - **Flatpak bundles** are installed with `flatpak --user`.
   - Each app also gets a menu entry, so it appears in the grid under GitHub.
+  - **System packages** (only when you pick one under Show all files) install
+    system-wide. The file is downloaded and verified first, then app_killer
+    pauses and runs `sudo apt install` (or pacman, dnf or zypper) so you can type
+    your password. These apps show up as native apps, and their updates come as
+    the same kind of package.
 - **Verified downloads.** Every download is checked against the checksum GitHub
   publishes for the file, or against a `SHA256SUMS`-style file in the release.
   If the checksum doesn't match, the download is deleted and nothing is
@@ -132,26 +142,26 @@ Run `uname -m` if you're not sure:
 **Debian, Ubuntu, Raspberry Pi OS, Mint, DietPi**
 
 ```bash
-sudo apt install ./app-killer_0.5.0-1_arm64.deb
+sudo apt install ./app-killer_0.6.0-1_arm64.deb
 ```
 
 **Arch Linux, Arch Linux ARM, Manjaro**
 
 ```bash
-sudo pacman -U app_killer-0.5.0-1-aarch64.pkg.tar.xz
+sudo pacman -U app_killer-0.6.0-1-aarch64.pkg.tar.xz
 ```
 
 **Fedora, openSUSE** (builds an RPM from the source release)
 
 ```bash
-rpmbuild -ta app_killer-0.5.0-source.tar.gz
+rpmbuild -ta app_killer-0.6.0-source.tar.gz
 ```
 
 **Any distro, including Alpine, Void and Gentoo** (portable tarball)
 
 ```bash
-tar -xzf app_killer-0.5.0-linux-arm64.tar.gz
-cd app_killer-0.5.0-linux-arm64
+tar -xzf app_killer-0.6.0-linux-arm64.tar.gz
+cd app_killer-0.6.0-linux-arm64
 ./app_killer              # run it straight away, or:
 ./install.sh              # install (system-wide as root, else into ~/.local)
 ./install.sh --uninstall  # remove it again

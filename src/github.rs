@@ -323,7 +323,8 @@ impl AssetKind {
     fn base_score(self) -> i32 {
         match self {
             AssetKind::AppImage => 40,
-            AssetKind::Deb | AssetKind::Rpm | AssetKind::ArchPkg => 35,
+            // System packages are only offered when asked for, after everything else.
+            AssetKind::Deb | AssetKind::Rpm | AssetKind::ArchPkg => 5,
             AssetKind::Archive => 30,
             AssetKind::Binary => 20,
             AssetKind::Flatpak => 15,
@@ -332,7 +333,20 @@ impl AssetKind {
     }
 }
 
-/// The kinds app_killer installs for other repositories: no `sudo`, current user only.
+/// The package type this system's package manager installs: .deb on Debian-likes,
+/// Arch packages with pacman, .rpm with dnf or zypper.
+pub fn native_kind() -> Option<AssetKind> {
+    use crate::updates::Source;
+    match crate::updates::native_source()? {
+        Source::Apt => Some(AssetKind::Deb),
+        Source::Pacman => Some(AssetKind::ArchPkg),
+        Source::Dnf | Source::Zypper => Some(AssetKind::Rpm),
+        _ => None,
+    }
+}
+
+/// What app_killer installs from GitHub by default: for the current user only, no `sudo`.
+/// "Show all files" adds `native_kind()`.
 pub const USER_KINDS: [AssetKind; 4] = [
     AssetKind::AppImage,
     AssetKind::Archive,
@@ -420,21 +434,59 @@ pub struct Pick {
     pub score: i32,
 }
 
-/// The release's files that suit this computer, best first, and how many were hidden
-/// (other systems, other CPUs, checksums, source code…).
-pub fn candidates(rel: &Release, a: Arch, allowed: &[AssetKind]) -> (Vec<Pick>, usize) {
+/// A release file that won't install here, and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hidden {
+    pub asset: Asset,
+    pub reason: &'static str,
+}
+
+fn hide_reason(n: &str, kind: AssetKind, allowed: &[AssetKind]) -> Option<&'static str> {
+    if other_os(n) {
+        return Some("for another operating system");
+    }
+    if allowed.contains(&kind) {
+        return None;
+    }
+    Some(match kind {
+        AssetKind::Deb | AssetKind::Rpm | AssetKind::ArchPkg if Some(kind) == native_kind() => {
+            "system package: tick Show all files"
+        }
+        AssetKind::Deb | AssetKind::Rpm | AssetKind::ArchPkg => "package for another distro",
+        _ if n.contains("sha256")
+            || n.contains("checksum")
+            || n.ends_with(".sig")
+            || n.ends_with(".asc")
+            || n.ends_with(".sum") =>
+        {
+            "checksum or signature"
+        }
+        _ if n.contains("source") || n.contains("-src") || n.contains("_src") => "source code",
+        _ => "not an installable file",
+    })
+}
+
+/// The release's files that suit this computer, best first, and the others with why
+/// they don't (other systems or CPUs, checksums, source code…).
+pub fn candidates(rel: &Release, a: Arch, allowed: &[AssetKind]) -> (Vec<Pick>, Vec<Hidden>) {
     let mut picks = Vec::new();
-    let mut hidden = 0;
+    let mut hidden = Vec::new();
     for asset in &rel.assets {
         let n = asset.name.to_lowercase();
         let kind = kind_of(&asset.name);
-        if !allowed.contains(&kind) || other_os(&n) {
-            hidden += 1;
+        if let Some(reason) = hide_reason(&n, kind, allowed) {
+            hidden.push(Hidden {
+                asset: asset.clone(),
+                reason,
+            });
             continue;
         }
         let (ours, other) = arch_marks(&n, a);
         if other && !ours {
-            hidden += 1;
+            hidden.push(Hidden {
+                asset: asset.clone(),
+                reason: "for another CPU",
+            });
             continue;
         }
         let mut score = kind.base_score();
@@ -464,9 +516,23 @@ pub fn candidates(rel: &Release, a: Arch, allowed: &[AssetKind]) -> (Vec<Pick>, 
     (picks, hidden)
 }
 
+/// The kinds to offer: the user-only ones, plus this system's packages with `show_all`.
+pub fn allowed_kinds(show_all: bool) -> Vec<AssetKind> {
+    let mut v = USER_KINDS.to_vec();
+    if show_all {
+        v.extend(native_kind());
+    }
+    v
+}
+
+/// Ambiguity only counts among the default (user-only) kinds.
 /// More than one file is equally good: ask which one.
 pub fn ambiguous(picks: &[Pick]) -> bool {
-    picks.len() >= 2 && picks[0].score == picks[1].score
+    let user: Vec<&Pick> = picks
+        .iter()
+        .filter(|p| USER_KINDS.contains(&p.kind))
+        .collect();
+    user.len() >= 2 && user[0].score == user[1].score
 }
 
 /// Remember a chosen file across versions: its name with the version as `{version}`.
@@ -485,14 +551,15 @@ fn match_hint<'a>(hint: &str, rel: &'a Release) -> Option<&'a Asset> {
 }
 
 /// The file to install for a tracked repository: the remembered one, else the best match.
+/// A system package is only used when it was chosen before (the hint).
 pub fn pick_for(rel: &Release, hint: Option<&str>) -> Option<Pick> {
-    let (picks, _) = candidates(rel, arch(), &USER_KINDS);
+    let (picks, _) = candidates(rel, arch(), &allowed_kinds(true));
     if let Some(a) = hint.and_then(|h| match_hint(h, rel)) {
         if let Some(p) = picks.iter().find(|p| p.asset == *a) {
             return Some(p.clone());
         }
     }
-    picks.into_iter().next()
+    picks.into_iter().find(|p| USER_KINDS.contains(&p.kind))
 }
 
 // ------------------------------------------------------------------ app_killer itself
@@ -567,6 +634,8 @@ pub enum InstallKind {
     Archive,
     Binary,
     Flatpak,
+    /// A system package (.deb, Arch package, .rpm) installed through the package manager.
+    Package,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -578,6 +647,9 @@ pub struct Installed {
     /// Everything the install created (files, its folder, the launcher, the menu entry).
     pub files: Vec<PathBuf>,
     pub flatpak_id: Option<String>,
+    /// The package's name, for `Package` installs.
+    #[serde(default)]
+    pub package: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -768,7 +840,17 @@ pub fn check(input: &CheckInput) -> (Vec<Found>, Vec<String>) {
         let current = if is_self {
             env!("CARGO_PKG_VERSION").to_string()
         } else {
-            installed(&repo).map(|i| i.tag).unwrap_or_default()
+            match installed(&repo) {
+                // removed with the package manager since: nothing to update
+                Some(i)
+                    if i.kind == InstallKind::Package
+                        && !i.package.as_deref().is_some_and(package_installed) =>
+                {
+                    continue
+                }
+                Some(i) => i.tag,
+                None => String::new(),
+            }
         };
         if !current.is_empty() && !is_newer(&rel.tag, &current) {
             continue;
@@ -878,6 +960,7 @@ pub fn run_install(ctx: &Ctx, p: &Pending) -> Result<(), String> {
         AssetKind::Archive => install_archive(ctx, p, &file)?,
         AssetKind::Binary => install_binary(ctx, p, &file)?,
         AssetKind::Flatpak => install_flatpak(ctx, p, &file)?,
+        AssetKind::Deb | AssetKind::Rpm | AssetKind::ArchPkg => install_package(ctx, p, &file)?,
         k => {
             return Err(format!(
                 "app_killer doesn't install {}s from GitHub",
@@ -899,13 +982,17 @@ pub fn run_install(ctx: &Ctx, p: &Pending) -> Result<(), String> {
             };
         }
     }
+    let package = rec.kind == InstallKind::Package;
     update_state(|s| {
         s.installed
             .retain(|i| !i.repo.eq_ignore_ascii_case(&p.repo));
         s.installed.push(rec);
     });
-    let _ = std::fs::remove_file(&file);
-    ctx.log(format!("{} {} is installed.", p.name, p.tag));
+    if !package {
+        // (a package's file is still needed: the package manager installs it next)
+        let _ = std::fs::remove_file(&file);
+        ctx.log(format!("{} {} is installed.", p.name, p.tag));
+    }
     Ok(())
 }
 
@@ -1157,6 +1244,7 @@ fn install_appimage(ctx: &Ctx, p: &Pending, file: &Path) -> Result<Installed, St
         kind: InstallKind::AppImage,
         files: vec![dest, desktop],
         flatpak_id: None,
+        package: None,
     })
 }
 
@@ -1183,6 +1271,7 @@ fn install_binary(ctx: &Ctx, p: &Pending, file: &Path) -> Result<Installed, Stri
         kind: InstallKind::Binary,
         files,
         flatpak_id: None,
+        package: None,
     })
 }
 
@@ -1348,6 +1437,7 @@ fn install_archive(ctx: &Ctx, p: &Pending, file: &Path) -> Result<Installed, Str
         kind: InstallKind::Archive,
         files,
         flatpak_id: None,
+        package: None,
     })
 }
 
@@ -1380,6 +1470,84 @@ fn install_flatpak(ctx: &Ctx, p: &Pending, file: &Path) -> Result<Installed, Str
         kind: InstallKind::Flatpak,
         files: vec![],
         flatpak_id: id,
+        package: None,
+    })
+}
+
+/// Is the system package `name` installed?
+pub fn package_installed(name: &str) -> bool {
+    let ok = |argv: &[&str]| {
+        crate::system::which(argv[0]).is_some()
+            && Command::new(argv[0])
+                .args(&argv[1..])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .is_ok_and(|o| {
+                    o.status.success()
+                        && (argv[0] != "dpkg-query"
+                            || String::from_utf8_lossy(&o.stdout).contains("install ok installed"))
+                })
+    };
+    ok(&["dpkg-query", "-W", "-f=${Status}", name])
+        || ok(&["pacman", "-Q", name])
+        || ok(&["rpm", "-q", name])
+}
+
+fn read_out(argv: &[&str]) -> Option<String> {
+    let o = Command::new(argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (o.status.success() && !s.is_empty()).then_some(s)
+}
+
+/// A system package: verified like everything else, then installed by the package manager
+/// in the real terminal, where it can ask for your password.
+fn install_package(ctx: &Ctx, p: &Pending, file: &Path) -> Result<Installed, String> {
+    if native_kind() != Some(p.kind) {
+        return Err(format!(
+            "this computer's package manager doesn't install {}s",
+            p.kind.label()
+        ));
+    }
+    let f = file.display().to_string();
+    let q = shell_quote(&f);
+    let (name, cmd) = match p.kind {
+        AssetKind::Deb => (
+            read_out(&["dpkg-deb", "-f", &f, "Package"]),
+            format!("apt install {q}"),
+        ),
+        AssetKind::ArchPkg => (read_out(&["pacman", "-Qpq", &f]), format!("pacman -U {q}")),
+        _ => (
+            read_out(&["rpm", "-qp", "--qf", "%{NAME}", &f]),
+            if crate::system::which("dnf").is_some() {
+                format!("dnf install {q}")
+            } else if crate::system::which("zypper").is_some() {
+                format!("zypper install {q}")
+            } else {
+                format!("rpm -U {q}")
+            },
+        ),
+    };
+    // the downloaded file goes once the package manager is done with it
+    let cmd = format!("{} ; rm -f {q}", sudo(cmd));
+    ctx.log(format!(
+        "{} is a system-wide package, so it needs your password: app_killer will pause and run\n  {cmd}",
+        p.asset.name
+    ));
+    ctx.set_followup(format!("Install {} {}", p.name, p.tag), cmd);
+    Ok(Installed {
+        repo: p.repo.clone(),
+        tag: p.tag.clone(),
+        asset: p.asset.name.clone(),
+        kind: InstallKind::Package,
+        files: vec![],
+        flatpak_id: None,
+        package: name,
     })
 }
 
@@ -1517,7 +1685,23 @@ mod tests {
         assert_eq!(p[0].asset.name, "tool-1.4.0-aarch64.AppImage");
         assert_eq!(p[1].asset.name, "tool-1.4.0-linux-arm64.tar.gz");
         assert_eq!(p.len(), 2);
-        assert_eq!(hidden, 8);
+        assert_eq!(hidden.len(), 8);
+        let why = |n: &str| hidden.iter().find(|h| h.asset.name == n).unwrap().reason;
+        assert_eq!(
+            why("tool-1.4.0-windows-x64.zip"),
+            "for another operating system"
+        );
+        assert_eq!(why("tool-1.4.0-linux-amd64.tar.gz"), "for another CPU");
+        assert_eq!(why("SHA256SUMS"), "checksum or signature");
+        assert_eq!(why("tool-1.4.0-source.tar.gz"), "source code");
+        // with the .deb allowed (Show all files on a Debian-like), it comes last for its CPU
+        let (p, _) = candidates(
+            &r,
+            Arch::X86_64,
+            &[USER_KINDS.as_slice(), &[AssetKind::Deb]].concat(),
+        );
+        assert_eq!(p.last().unwrap().asset.name, "tool_1.4.0_amd64.deb");
+        assert_eq!(p[0].asset.name, "tool-1.4.0-x86_64.AppImage");
         let (p, _) = candidates(&r, Arch::Arm, &USER_KINDS);
         assert_eq!(p[0].asset.name, "tool-1.4.0-linux-armhf.tar.gz");
         let (p, _) = candidates(&r, Arch::X86_64, &USER_KINDS);

@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-12
+
+### Added
+- **Show all files** in the "Install from GitHub" dialog:
+  - **Every file listed:** each release file appears, and the ones that can't
+    be used on this computer are greyed out with the reason (another CPU or
+    system, another distro's package, a checksum, source code).
+  - **System packages:** your system's own package type becomes selectable:
+    `.deb` on Debian, Ubuntu and Raspberry Pi OS, Arch packages with pacman,
+    `.rpm` with dnf or zypper.
+  - **How they install:** a package is downloaded and its checksum checked like
+    any other file, then app_killer pauses and runs `sudo apt install` (or
+    pacman, dnf or zypper) so you can type your password.
+  - **Updates:** these come as the same kind of package. A package you remove
+    with the package manager is no longer offered as an update.
+  - **Defaults:** portable files stay the default choice.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added
@@ -82,5 +99,6 @@ First public release.
   editing, optional Flathub browsing with screenshots via imgcat, and a
   downloads manager with live logs.
 
+[0.6.0]: https://github.com/KaijuKiller/app_killer/releases/tag/v0.6.0
 [0.5.0]: https://github.com/KaijuKiller/app_killer/releases/tag/v0.5.0
 [0.4.0]: https://github.com/KaijuKiller/app_killer/releases/tag/v0.4.0

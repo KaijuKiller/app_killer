@@ -2,7 +2,9 @@
 //! All drawing code, in the "entropy" style shared with play_killer and chat_killer: one dark
 //! top bar, a side menu, square tiles, section bars, a status row and a key-hint line.
 //! Every clickable region is recorded in `app.hits`.
-use crate::app::{App, Confirmed, GhStatus, Hit, InstallSource, Modal, OptItem, Screen, CATS};
+use crate::app::{
+    App, Confirmed, GhForm, GhStatus, Hit, InstallSource, Modal, OptItem, Screen, CATS,
+};
 use crate::flathub::{Sort, CATEGORIES};
 use crate::icons::pixels_to_lines;
 use crate::jobs::Status;
@@ -2561,12 +2563,17 @@ fn draw_modal(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             );
         }
         Modal::GitHub(form) => {
-            let h = (16 + form.picks.len() as u16).min(area.height.saturating_sub(2));
-            let inner = popup(f, area, 86, h, "Install from GitHub", t.border);
+            let extra = if form.show_all {
+                form.hidden.len() as u16 + 1
+            } else {
+                0
+            };
+            let h = (18 + form.picks.len() as u16 + extra).min(area.height.saturating_sub(2));
+            let inner = popup(f, area, 92, h, "Install from GitHub", t.border);
             let x = inner.x + 1;
             let w = inner.width.saturating_sub(2);
+            let bottom = inner.bottom().saturating_sub(5);
             let mut y = inner.y + 1;
-            // repository field
             let field = if form.editing {
                 Span::styled(
                     format!("{}▏", form.input),
@@ -2608,6 +2615,26 @@ fn draw_modal(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                 hits,
                 Some(Hit::GhRow(1)),
             );
+            y += 1;
+            let pkg = crate::github::native_kind()
+                .map(|k| k.label())
+                .unwrap_or("system package");
+            row(
+                f,
+                Rect::new(x, y, w, 1),
+                form.row == 2,
+                Line::from(vec![
+                    marker(form.row == 2),
+                    checkbox(form.show_all),
+                    Span::styled("Show all files ", st(t.white)),
+                    Span::styled(
+                        format!("(adds {pkg}s, installed system-wide with sudo)"),
+                        st(t.dim),
+                    ),
+                ]),
+                hits,
+                Some(Hit::GhRow(2)),
+            );
             y += 2;
             match &form.status {
                 GhStatus::Idle => {
@@ -2622,7 +2649,16 @@ fn draw_modal(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                         ),
                     );
                     y += 1;
-                    line_at(f, x, y, w, Line::styled("Installs go to your home folder only (no sudo): AppImages, archives, single programs, Flatpak bundles.", st(t.dim)));
+                    line_at(
+                        f,
+                        x,
+                        y,
+                        w,
+                        Line::styled(
+                            "By default, installs go to your home folder only (no sudo).",
+                            st(t.dim),
+                        ),
+                    );
                 }
                 GhStatus::Loading => line_at(
                     f,
@@ -2637,6 +2673,7 @@ fn draw_modal(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                             .wrap(Wrap { trim: true }),
                         Rect::new(x, y, w, 3),
                     );
+                    y += 3;
                 }
                 GhStatus::Ready => {
                     if let Some(rel) = &form.release {
@@ -2673,7 +2710,7 @@ fn draw_modal(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                         );
                         y += 1;
                         for (i, p) in form.picks.iter().enumerate() {
-                            if y >= inner.bottom().saturating_sub(5) {
+                            if y >= bottom {
                                 break;
                             }
                             let chosen = form.pick == i;
@@ -2687,40 +2724,86 @@ fn draw_modal(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
                             } else {
                                 format!("{} kB", p.asset.size / 1000)
                             };
-                            let check = if p.asset.digest.is_some() {
+                            let system = !crate::github::USER_KINDS.contains(&p.kind);
+                            let note = if system {
+                                "system-wide · sudo"
+                            } else if p.asset.digest.is_some() {
                                 "checksum"
                             } else {
                                 ""
                             };
-                            let nw = (w as usize).saturating_sub(46);
+                            let nw = (w as usize).saturating_sub(52);
+                            let r = GhForm::FIRST_PICK + i;
                             row(
                                 f,
                                 Rect::new(x, y, w, 1),
-                                form.row == i + 2,
+                                form.row == r,
                                 Line::from(vec![
-                                    marker(form.row == i + 2),
+                                    marker(form.row == r),
                                     radio,
                                     Span::styled(
                                         format!("{:<nw$} ", trunc(&p.asset.name, nw)),
                                         st(if chosen { t.white } else { t.fg }),
                                     ),
                                     Span::styled(
-                                        format!("{:<15}{:>9}  {check}", p.kind.label(), size),
+                                        format!("{:<15}{:>9}  ", p.kind.label(), size),
                                         st(t.dim),
                                     ),
+                                    Span::styled(note, st(if system { t.bright } else { t.dim })),
                                 ]),
                                 hits,
-                                Some(Hit::GhRow(i + 2)),
+                                Some(Hit::GhRow(r)),
                             );
                             y += 1;
                         }
-                        if form.hidden > 0 {
-                            line_at(f, x, y, w, Line::styled(format!("    {} other file(s) hidden: other systems or CPUs, checksums, source code.", form.hidden), st(t.dim)));
+                        if form.show_all {
+                            if !form.hidden.is_empty() && y < bottom {
+                                line_at(
+                                    f,
+                                    x,
+                                    y,
+                                    w,
+                                    Line::styled("Can't be used on this computer:", st(t.dim)),
+                                );
+                                y += 1;
+                            }
+                            let nw = (w as usize).saturating_sub(40);
+                            for hd in &form.hidden {
+                                if y >= bottom {
+                                    break;
+                                }
+                                line_at(
+                                    f,
+                                    x,
+                                    y,
+                                    w,
+                                    Line::from(vec![
+                                        Span::styled(
+                                            format!("      {:<nw$} ", trunc(&hd.asset.name, nw)),
+                                            st(t.line),
+                                        ),
+                                        Span::styled(hd.reason, st(t.dim)),
+                                    ]),
+                                );
+                                y += 1;
+                            }
+                        } else if !form.hidden.is_empty() && y < bottom {
+                            line_at(f, x, y, w, Line::styled(
+                                format!("    {} other file(s) hidden: tick Show all files to see them and why.", form.hidden.len()),
+                                st(t.dim),
+                            ));
                         }
                     }
                 }
             }
+            let _ = y;
             let by = inner.bottom().saturating_sub(4);
+            if form.status == GhStatus::Ready && form.chosen_is_package() {
+                line_at(f, x, by.saturating_sub(1), w, Line::styled(
+                    "This installs system-wide: app_killer will pause and ask for your password.",
+                    st(t.bright),
+                ));
+            }
             let ir = form.install_row();
             let ready = form.status == GhStatus::Ready;
             button(

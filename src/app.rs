@@ -140,26 +140,37 @@ pub enum GhStatus {
     Ready,
 }
 
-/// The "Install from GitHub" dialog. Rows: 0 repository, 1 pre-releases, then one per
-/// release file, then Install and Cancel.
+/// The "Install from GitHub" dialog. Rows: 0 repository, 1 pre-releases, 2 show all
+/// files, then one per release file, then Install and Cancel.
 pub struct GhForm {
     pub input: String,
     pub editing: bool,
     pub prereleases: bool,
+    /// Also list this system's packages (installed with sudo) and the files that can't
+    /// be used here, with why.
+    pub show_all: bool,
     pub status: GhStatus,
     pub repo: Option<String>,
     pub releases: Vec<Release>,
     pub release: Option<Release>,
     pub picks: Vec<Pick>,
-    pub hidden: usize,
+    pub hidden: Vec<github::Hidden>,
     pub pick: usize,
     pub row: usize,
     req: u64,
 }
 
 impl GhForm {
+    /// The first release-file row.
+    pub const FIRST_PICK: usize = 3;
     pub fn install_row(&self) -> usize {
-        2 + self.picks.len()
+        Self::FIRST_PICK + self.picks.len()
+    }
+    /// The chosen file installs system-wide (through the package manager, with sudo).
+    pub fn chosen_is_package(&self) -> bool {
+        self.picks
+            .get(self.pick)
+            .is_some_and(|p| !github::USER_KINDS.contains(&p.kind))
     }
     pub fn rows(&self) -> usize {
         self.install_row() + 2
@@ -1165,12 +1176,13 @@ impl App {
             input: input.to_string(),
             editing: input.is_empty(),
             prereleases: false,
+            show_all: false,
             status: GhStatus::Idle,
             repo: None,
             releases: vec![],
             release: None,
             picks: vec![],
-            hidden: 0,
+            hidden: vec![],
             pick: 0,
             row: 0,
             req: 0,
@@ -1236,7 +1248,8 @@ impl App {
             f.picks.clear();
             return;
         };
-        let (picks, hidden) = github::candidates(&rel, github::arch(), &github::USER_KINDS);
+        let (picks, hidden) =
+            github::candidates(&rel, github::arch(), &github::allowed_kinds(f.show_all));
         f.pick = hint
             .and_then(|h| github::pick_for(&rel, Some(h)))
             .and_then(|p| picks.iter().position(|x| *x == p))
@@ -1244,7 +1257,7 @@ impl App {
         f.hidden = hidden;
         f.status = if picks.is_empty() {
             GhStatus::Error(format!(
-                "Release {} has no file app_killer can install on this computer ({}): it installs AppImages, archives, single programs and Flatpak bundles.",
+                "Release {} has no file app_killer can install on this computer ({}). Tick Show all files to see every file and why it doesn't fit.",
                 rel.tag,
                 github::arch().label()
             ))
@@ -1252,9 +1265,9 @@ impl App {
             GhStatus::Ready
         };
         f.row = if github::ambiguous(&picks) {
-            2 + f.pick
+            GhForm::FIRST_PICK + f.pick
         } else {
-            2 + picks.len()
+            GhForm::FIRST_PICK + picks.len()
         };
         f.picks = picks;
         f.release = Some(rel);
@@ -1381,7 +1394,14 @@ impl App {
                     Self::gh_choose(f, hint.as_deref());
                 }
             }
-            r if r < f.install_row() => f.pick = r - 2,
+            2 => {
+                f.show_all = !f.show_all;
+                if !f.releases.is_empty() {
+                    Self::gh_choose(f, hint.as_deref());
+                }
+                f.row = 2;
+            }
+            r if r < f.install_row() => f.pick = r - GhForm::FIRST_PICK,
             r if r == f.install_row() => {
                 if f.status == GhStatus::Ready {
                     self.gh_install();

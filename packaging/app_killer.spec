@@ -1,7 +1,7 @@
 # Build an RPM from source (Fedora / openSUSE on a Pi):
-#   rpmbuild -ta app_killer-0.5.0-source.tar.gz
+#   rpmbuild -ta app_killer-0.6.0-source.tar.gz
 Name:           app_killer
-Version:        0.5.0
+Version:        0.6.0
 Release:        1%{?dist}
 Summary:        Terminal application browser for native packages, Flatpaks, AppImages and Snaps
 License:        MIT OR Apache-2.0
