@@ -1,17 +1,19 @@
-.TH APP_KILLER 1 "November 2026" "app_killer 0.4.0" "User Commands"
+.TH APP_KILLER 1 "December 2026" "app_killer 0.5.0" "User Commands"
 .SH NAME
 app_killer \- terminal application browser for native packages, Flatpaks, AppImages and Snaps
 .SH SYNOPSIS
 .B app_killer
 .SH DESCRIPTION
 .B app_killer
-shows all installed applications in a grid of cards with logos and package-type
-badges. Open an app to read its description and man page, launch it, or
-uninstall it. Drop a .flatpak or .flatpakref file onto the terminal window to
-install it, choosing the install location and sandbox permissions. The Updates screen checks Flatpak, the system package manager and Snap
-for updates and installs them. Optional
-Flathub browsing (off by default) can be enabled in the Options menu, which also
-holds colour themes and per-app Flatpak permissions.
+shows all installed applications (native packages, Flatpaks, AppImages, Snaps
+and apps installed from GitHub releases) in a grid of tiles with logos. Open an
+app to read its description and man page, launch it, or uninstall it; terminal
+apps run in app_killer's own terminal. Drop a .flatpak or .flatpakref file onto
+the window to install it, choosing the install location and sandbox
+permissions. The Updates screen checks Flatpak, the system package manager,
+Snap and tracked GitHub releases, and installs the updates. Flathub browsing
+and GitHub releases are both off by default and can be turned on in Options,
+which also holds the colour themes and per-app Flatpak permissions.
 .SH KEYS
 .TP
 .B Arrow keys / hjkl
@@ -24,8 +26,14 @@ Open the selected app, or press the focused button.
 Search. On the main grid this filters installed apps as you type; on the
 Flathub screen it searches all of Flathub when you press Enter. Esc clears.
 .TP
-.B 1\-5
-Filter by package type.
+.B [ ] or 1\-6
+Switch category: all apps, native, Flatpak, AppImage, Snap, GitHub.
+.TP
+.B F3
+Show or hide the side menu.
+.TP
+.B a
+Install an app from a GitHub release (when GitHub is on in Options).
 .TP
 .B o
 Options (theme, Flathub, permissions).
@@ -50,8 +58,24 @@ Quit.
 .I ~/.config/app_killer/config.json
 Settings.
 .TP
+.I ~/.config/app_killer/themes/
+Custom themes (*.theme), in the same format as play_killer.
+.TP
+.I ~/.local/share/app_killer/github.json
+What was installed from GitHub releases.
+.TP
 .I ~/.cache/app_killer/
-Downloaded Flathub icons and screenshots.
+Downloaded Flathub icons, screenshots and GitHub downloads.
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+Draw without colours.
+.TP
+.B APP_KILLER_COLORS
+.B 256
+or
+.B truecolor
+overrides the colour-depth detection.
 .SH WWW
 https://github.com/KaijuKiller/app_killer
 .SH SEE ALSO

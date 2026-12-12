@@ -17,6 +17,8 @@ pub struct Shared {
     pub status: Status,
     pub progress: Option<u8>,
     prev_temp: bool,
+    /// A command to run in the real terminal once the job succeeds (needs sudo): (title, cmd).
+    pub followup: Option<(String, String)>,
 }
 
 impl Shared {
@@ -36,18 +38,19 @@ impl Shared {
     }
 }
 
+/// The last percentage in a line: `45%`, `45.2%` (curl's progress bar).
 fn parse_percent(s: &str) -> Option<u8> {
     let b = s.as_bytes();
     let mut found = None;
     for (i, &c) in b.iter().enumerate() {
         if c == b'%' {
             let mut j = i;
-            while j > 0 && b[j - 1].is_ascii_digit() {
+            while j > 0 && (b[j - 1].is_ascii_digit() || b[j - 1] == b'.') {
                 j -= 1;
             }
             if j < i {
-                if let Ok(v) = s[j..i].parse::<u32>() {
-                    if v <= 100 {
+                if let Ok(v) = s[j..i].trim_start_matches('.').parse::<f64>() {
+                    if (0.0..=100.0).contains(&v) {
                         found = Some(v as u8);
                     }
                 }
@@ -63,6 +66,11 @@ pub struct Ctx {
 }
 
 impl Ctx {
+    /// After the job succeeds, pause the UI and run `cmd` in the terminal.
+    pub fn set_followup(&self, title: impl Into<String>, cmd: impl Into<String>) {
+        self.shared.lock().unwrap().followup = Some((title.into(), cmd.into()));
+    }
+
     pub fn log(&self, s: impl Into<String>) {
         let mut sh = self.shared.lock().unwrap();
         sh.prev_temp = false;
@@ -221,6 +229,7 @@ impl Jobs {
             status: Status::Running,
             progress: None,
             prev_temp: false,
+            followup: None,
         }));
         let ctx = Ctx {
             shared: shared.clone(),
@@ -287,5 +296,6 @@ mod tests {
         assert_eq!(parse_percent("Downloading 12% then 45%"), Some(45));
         assert_eq!(parse_percent("no progress"), None);
         assert_eq!(parse_percent("bogus 250%"), None);
+        assert_eq!(parse_percent("######## 45.2%"), Some(45));
     }
 }

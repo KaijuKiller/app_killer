@@ -4,6 +4,7 @@
 mod app;
 mod config;
 mod flathub;
+mod github;
 mod icons;
 mod jobs;
 mod model;
@@ -70,6 +71,21 @@ fn run_suspended(s: Suspend) -> bool {
             wait_enter();
             true
         }
+        Suspend::Run { argv, env, title } => {
+            // A terminal app takes over the terminal until it exits.
+            match Command::new(&argv[0]).args(&argv[1..]).envs(env).status() {
+                Ok(st) if st.success() => {}
+                Ok(st) => {
+                    println!("\n\x1b[31m✘ {title} exited with {st}\x1b[0m");
+                    wait_enter();
+                }
+                Err(e) => {
+                    println!("\n\x1b[31m✘ couldn't start {title}: {e}\x1b[0m");
+                    wait_enter();
+                }
+            }
+            false
+        }
         Suspend::Screenshots { name, urls } => {
             println!("\n\x1b[1;36m== Screenshots: {name} ==\x1b[0m\n");
             for (i, u) in urls.iter().take(8).enumerate() {
@@ -121,12 +137,19 @@ fn main() -> io::Result<()> {
         let _ = leave();
         hook(info);
     }));
+    theme::detect();
+    let theme_errors = config::Config::dir()
+        .map(|d| theme::load(&d.join("themes")))
+        .unwrap_or_default();
     enter()?;
     let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = App::new();
+    if !theme_errors.is_empty() {
+        app.message("Theme files", theme_errors.join("\n"));
+    }
     app.rescan();
     if app.cfg.check_updates_on_startup {
-        app.check_updates();
+        app.check_updates(false);
     }
     let res = run(&mut term, &mut app);
     leave()?;

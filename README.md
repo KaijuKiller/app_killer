@@ -6,56 +6,113 @@
 
 A terminal application browser for Linux, built with Rust and
 [ratatui](https://ratatui.rs). It shows everything installed on your machine
-(native packages, Flatpaks, AppImages and Snaps) in a grid of cards. Each card
-has a pixel-art logo, the app's name and a coloured badge for its package type.
-From there you can launch, update and uninstall apps, install Flatpaks by
-dragging them into the window, and optionally browse Flathub.
+(native packages, Flatpaks, AppImages, Snaps and apps from GitHub releases) in a
+grid of tiles with pixel-art logos. From there you can launch, update and
+uninstall apps, install Flatpaks by dragging them into the window, install and
+update apps straight from GitHub, and optionally browse Flathub.
+
+It shares its look with [play_killer](https://github.com/KaijuKiller/play_killer)
+and [chat_killer](https://github.com/KaijuKiller/chat_killer): the same themes,
+layout and theme-file format.
 
 ![app_killer main screen](docs/screenshot.png)
 
 ## Features
 
 - **App grid** with logos drawn as half-block pixel art from your icon theme
-  (PNG and SVG). Apps with no usable icon get a coloured tile with their initials.
-  Filter by type with `1`–`5`. The search box on the left of the nav bar
-  (click it or press `/`) filters by name, description or ID as you type.
-- **App page** (`Enter`) shows the description (AppStream metainfo when there
-  is one), the man page if one exists, and three buttons:
-  - green **▶ Launch**
-  - square **✕** close
-  - red **🗑 Uninstall**. Flatpaks are removed in the background. Native
-    packages (apt/dnf/zypper/pacman) and Snaps pause the UI and run `sudo`, so
-    you can type your password. AppImages are deleted after you confirm.
+  (PNG and SVG). Apps with no usable icon get a framed tile with their initials.
+  The **side menu** (F3 hides it) has a search box at the top (click it or press
+  `/`) and categories with counts: All apps, Native, Flatpak, AppImage, Snap and
+  GitHub. Switch categories with `[` `]` or `1`–`6`.
+- **App page** (`Enter`) shows the description (AppStream metainfo when there is
+  one), a Flatpak's sandbox permissions, the man page if one exists, and three
+  buttons: a red **▶ LAUNCH**, an outlined **✕** close, and an outlined
+  **✖ Uninstall**.
+  - **Terminal apps** (such as play_killer and chat_killer) run right in
+    app_killer's terminal, which comes back when they exit. Graphical apps start
+    in the background.
+  - **Uninstalling:** Flatpaks are removed in the background. Native packages
+    (apt, dnf, zypper, pacman) and Snaps pause the UI and run `sudo`, so you can
+    type your password. AppImages and GitHub installs are deleted after you
+    confirm.
 - **Drag-and-drop install.** Drop a `.flatpak` or `.flatpakref` file onto the
   terminal window, or press `i` and type its path. An install dialog opens where
   you pick the location (user, system, or a custom folder) and set network and
   file permissions (app default, allow or deny).
-- **Updates** (the **⬆ Updates** button between Downloads and Options, or `u`).
-  Checks for updates to Flatpaks (user, system and custom installations), system
-  packages (apt, dnf, zypper or pacman) and Snaps, and shows the current and new
-  version of each. Select items with Space, or update everything with `U`.
-  Flatpak updates run in the background with progress in Downloads. System
-  packages and Snaps need `sudo`, so app_killer pauses and runs the command in
-  your terminal. On Arch, pacman always upgrades everything, because partial
-  upgrades aren't supported. App pages show when an update is available. A
-  startup check (on by default) can be turned off in Options.
-- **Colour themes.** Pick one in Options with ←/→: Crimson (red and black,
-  the default), Ocean, Forest, Amber, Violet or Mono. The change shows
-  immediately and is remembered.
-- **Options** (`o`, or `p` on an app page). Choose a theme, turn Flathub and the startup update check on or off, and change a
-  Flatpak's network, host filesystem, home folder and Downloads access. Changes
-  are saved with `flatpak override --user`.
-- **Flathub** (optional, **off by default**). Once enabled, a grey **⬇ Flathub**
-  button appears at the top right. It opens the same grid with a nav bar above
-  it for categories and for sorting by downloads, age or rating. On the left of
-  the nav bar is a search box that searches all of Flathub. Rating uses
-  Flathub's favourites count, because Flathub has no star ratings. App pages show
-  the description, and `s` shows screenshots through `imgcat` if it is
-  installed. If it isn't, a "couldn't be found" message appears instead.
-- **Downloads** (the button next to Flathub, or `d`). Tracks several installs
-  and uninstalls at once, each with a progress bar. While an app is installing,
-  its page shows a grey **⟳ Installing… NN%** button instead of Launch. Press it
-  to see the live terminal log.
+- **Apps from GitHub** (optional, **off by default**). Turn it on in Options, then
+  press `a` (or **+ Add from GitHub…** in the side menu) and paste a repository
+  such as `KaijuKiller/play_killer` or any github.com link. Dropping a GitHub link
+  onto the window works too. See [GitHub releases](#github-releases) below.
+- **Updates** (the **⬆ Updates** action in the top bar, or `u`). Checks Flatpaks
+  (user, system and custom installations), system packages (apt, dnf, zypper or
+  pacman), Snaps and, when GitHub is on, tracked GitHub apps and app_killer
+  itself. Each shows its current and new version.
+  - **Choosing:** select items with Space, or update everything with `U`.
+  - **How they run:** Flatpak and GitHub updates run in the background with
+    progress in Downloads. System packages and Snaps need `sudo`, so app_killer
+    pauses and runs the command in your terminal. On Arch, pacman always
+    upgrades everything, because partial upgrades aren't supported.
+  - **Startup check:** on by default; turn it off in Options.
+- **Themes:** entropy (red on near-black, the default), emerald, cobalt, amber,
+  amethyst and mono, plus terminal (your terminal's own colours), contrast
+  (high contrast) and no-color (also used when `NO_COLOR` is set).
+  - **Switching:** pick one in Options with ←/→.
+  - **Custom themes:** add your own as `.theme` files. They use the same format
+    as play_killer, so one file works in both. Press `e` on the Theme row to save
+    the current theme as a file to start from.
+  - **Older terminals:** without 24-bit colour, hand-picked 256-colour versions
+    are used. Set `APP_KILLER_COLORS=256` or `=truecolor` to override this.
+- **Options** (`o`, or `p` on an app page): theme, side menu, startup update
+  check, Flathub, GitHub and your tracked repositories, and a Flatpak's network,
+  host filesystem, home folder and Downloads access. Permission changes are saved
+  with `flatpak override --user`.
+- **Flathub** (optional, **off by default**). Once enabled, **⬇ Flathub** appears
+  in the top bar. It opens the same grid with a nav bar above it: a search box
+  that searches all of Flathub, the categories, and sorting by downloads, age or
+  rating. (Rating uses Flathub's favourites count, because Flathub has no star
+  ratings.) App pages show the description, and `s` shows screenshots through
+  `imgcat` if it's installed.
+- **Downloads** (`d`) tracks several installs, updates and uninstalls at once,
+  each with a progress bar and a live terminal log. While an app is installing,
+  its page shows a grey **⟳ INSTALLING NN%** button instead of LAUNCH.
+
+## GitHub releases
+
+Turn on **Install and update apps from GitHub releases** in Options. Until you
+do, app_killer never contacts GitHub.
+
+- **Adding an app.** Press `a` and enter `owner/name` or a github.com link.
+  app_killer shows the latest release and the files that suit your computer:
+  - Your CPU: x86_64, arm64 or 32-bit ARM.
+  - Linux files only. Windows, macOS, checksums and source code are hidden.
+  - It prefers an AppImage, then an archive, then a single program, then a
+    Flatpak bundle.
+  - If two files suit equally well, it asks which one you want and remembers
+    your choice for later updates.
+- **Where it installs.** Everything goes into your home folder, so no `sudo`
+  is needed:
+  - **AppImages** go to `~/Applications`.
+  - **Archives and single programs** go to `~/.local/share/app_killer/github/`,
+    with a launcher in `~/.local/bin`.
+  - **Flatpak bundles** are installed with `flatpak --user`.
+  - Each app also gets a menu entry, so it appears in the grid under GitHub.
+- **Verified downloads.** Every download is checked against the checksum GitHub
+  publishes for the file, or against a `SHA256SUMS`-style file in the release.
+  If the checksum doesn't match, the download is deleted and nothing is
+  installed. If a release publishes no checksum at all, the log says so.
+- **Updates.** Tracked apps appear in Updates when a newer release is out.
+  Pre-releases are skipped unless you tick them for that repository in Options.
+  Uninstalling an app from its page removes its files and stops tracking it.
+  Stopping tracking in Options (`x`) leaves the app installed.
+- **app_killer itself.** Once GitHub is on, app_killer checks its own releases
+  and updates itself the way it was installed:
+  - from a `.deb` or Arch package, through your package manager (asks for your
+    password)
+  - from the portable download, by replacing the program file. Restart it
+    afterwards.
+- **Limits.** Public repositories only, without signing in. GitHub allows 60
+  checks an hour, and the automatic check asks about each repository at most
+  once a day. **Check again** in Updates always asks.
 
 ## Install
 
@@ -75,26 +132,26 @@ Run `uname -m` if you're not sure:
 **Debian, Ubuntu, Raspberry Pi OS, Mint, DietPi**
 
 ```bash
-sudo apt install ./app-killer_0.4.0-1_arm64.deb
+sudo apt install ./app-killer_0.5.0-1_arm64.deb
 ```
 
 **Arch Linux, Arch Linux ARM, Manjaro**
 
 ```bash
-sudo pacman -U app_killer-0.4.0-1-aarch64.pkg.tar.xz
+sudo pacman -U app_killer-0.5.0-1-aarch64.pkg.tar.xz
 ```
 
 **Fedora, openSUSE** (builds an RPM from the source release)
 
 ```bash
-rpmbuild -ta app_killer-0.4.0-source.tar.gz
+rpmbuild -ta app_killer-0.5.0-source.tar.gz
 ```
 
 **Any distro, including Alpine, Void and Gentoo** (portable tarball)
 
 ```bash
-tar -xzf app_killer-0.4.0-linux-arm64.tar.gz
-cd app_killer-0.4.0-linux-arm64
+tar -xzf app_killer-0.5.0-linux-arm64.tar.gz
+cd app_killer-0.5.0-linux-arm64
 ./app_killer              # run it straight away, or:
 ./install.sh              # install (system-wide as root, else into ~/.local)
 ./install.sh --uninstall  # remove it again
@@ -138,20 +195,26 @@ from `Cargo.toml`.
 
 | Where | Keys |
 |---|---|
-| Grid | arrows/hjkl move · Enter open · `/` search · `1-5` type filter · Tab/↑ top buttons · `o` options · `d` downloads · `u` updates · `f` Flathub · `i` install file · `r` rescan · `q` quit |
-| Updates | ↑↓ move · Space select · `a` select all · Enter update selected · `U` update all · `r` check again · `R` refresh package lists |
+| Grid | arrows/hjkl move · Enter open · `/` search · `[` `]` or `1-6` category · F3 side menu · Tab top bar · `a` add from GitHub · `i` install file · `u` updates · `d` downloads · `f` Flathub · `o` options · `r` rescan · `q` quit |
 | App page | ←/→/Tab pick button · Enter press · ↑↓ PgUp/PgDn scroll · `p` permissions · `s` screenshots (Flathub) · Esc back |
+| Updates | ↑↓ move · Space select · `a` select all · Enter update selected · `U` update all · `r` check again · `R` refresh package lists |
+| Options | ↑↓ move · Space toggle · ←→ theme · `e` save theme as a file · `x` stop tracking a repository |
 | Flathub | `/` search all of Flathub (Enter to run, Esc to clear) · Tab/↑ nav bar · `[` `]` category · `1-3` sort · `r` reverse · `R` reload |
 | Downloads | ↑↓ · Enter log · `c` clear finished |
 
-You can also use the mouse. Click a card to select it and click again to open
-it. Buttons, tabs and rows are all clickable, and the wheel scrolls.
+You can also use the mouse. Click a tile to select it and click again to open
+it. Buttons, actions, menu items and rows are all clickable, and the wheel
+scrolls.
 
 ## Configuration
 
-Settings are stored in `~/.config/app_killer/config.json`, and downloaded
-Flathub icons and screenshots are cached in `~/.cache/app_killer/`. Both are
-safe to delete.
+- **Settings:** `~/.config/app_killer/config.json`.
+- **Custom themes:** `~/.config/app_killer/themes/*.theme`.
+- **GitHub installs:** what app_killer installed from GitHub is recorded in
+  `~/.local/share/app_killer/github.json`. Don't delete this while GitHub apps
+  are installed, or app_killer can't update or remove them.
+- **Cache:** downloaded Flathub icons, screenshots and GitHub downloads go to
+  `~/.cache/app_killer/`, which is safe to delete.
 
 ## Contributing
 
@@ -162,6 +225,10 @@ cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+To try the GitHub features against a local stand-in for GitHub's API, set
+`APP_KILLER_GITHUB_API` to its address (for example `http://127.0.0.1:8765`).
+While it's set, downloads may also come from `http://127.0.0.1`.
 
 If you change dependencies, regenerate the third-party notice and commit it.
 The release script refuses to build if it is out of date.

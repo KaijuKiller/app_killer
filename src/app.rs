@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Application state, navigation and input handling.
-use crate::config::Config;
+use crate::config::{Config, TrackedRepo};
 use crate::flathub::{self, HubDetail, Sort, CATEGORIES};
+use crate::github::{self, Pick, Release};
 use crate::icons::{load_pixels, IconIndex};
 use crate::jobs::{Jobs, Status};
 use crate::model::{AppEntry, Kind, Pixels};
@@ -48,6 +49,10 @@ pub enum Hit {
     ModalNo,
     TopUpdates,
     MainSearch,
+    Back,
+    /// "+ Add from GitHub…" in the side menu.
+    AddGitHub,
+    GhRow(usize),
     HubSearch,
     UpdRow(usize),
     BtnUpdCheck,
@@ -57,8 +62,20 @@ pub enum Hit {
 }
 
 pub enum Suspend {
-    Shell { cmd: String, title: String },
-    Screenshots { name: String, urls: Vec<String> },
+    Shell {
+        cmd: String,
+        title: String,
+    },
+    /// Run a terminal app in app_killer's terminal, then come back.
+    Run {
+        argv: Vec<String>,
+        env: Vec<(String, String)>,
+        title: String,
+    },
+    Screenshots {
+        name: String,
+        urls: Vec<String>,
+    },
 }
 
 pub enum Bg {
@@ -68,6 +85,7 @@ pub enum Bg {
     HubIcon(u64, String, Pixels),
     HubDetail(String, Result<HubDetail, String>),
     BigIcon(String, Pixels),
+    GhReleases(u64, String, Result<Vec<Release>, String>),
 }
 
 pub enum InstallSource {
@@ -111,6 +129,41 @@ pub enum Modal {
         body: String,
     },
     PathInput(String),
+    GitHub(Box<GhForm>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum GhStatus {
+    Idle,
+    Loading,
+    Error(String),
+    Ready,
+}
+
+/// The "Install from GitHub" dialog. Rows: 0 repository, 1 pre-releases, then one per
+/// release file, then Install and Cancel.
+pub struct GhForm {
+    pub input: String,
+    pub editing: bool,
+    pub prereleases: bool,
+    pub status: GhStatus,
+    pub repo: Option<String>,
+    pub releases: Vec<Release>,
+    pub release: Option<Release>,
+    pub picks: Vec<Pick>,
+    pub hidden: usize,
+    pub pick: usize,
+    pub row: usize,
+    req: u64,
+}
+
+impl GhForm {
+    pub fn install_row(&self) -> usize {
+        2 + self.picks.len()
+    }
+    pub fn rows(&self) -> usize {
+        self.install_row() + 2
+    }
 }
 
 /// What a confirmation dialog does when accepted.
@@ -119,12 +172,25 @@ pub enum Confirmed {
     Update(UpdatePlan),
 }
 
-/// Options menu rows.
-pub const OPT_FLATHUB: usize = 0;
-pub const OPT_THEME: usize = 1;
-pub const OPT_AUTOUPDATE: usize = 2;
-pub const OPT_PERM0: usize = 3;
-pub const OPT_APPLY: usize = 7;
+/// A row of the Options screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OptItem {
+    Flathub,
+    Theme,
+    AutoUpdate,
+    SideMenu,
+    GitHub,
+    /// A tracked repository (index into `cfg.github_repos`).
+    Repo(usize),
+    AddRepo,
+    Perm(usize),
+    Apply,
+}
+
+/// Side menu categories: All, Native, Flatpak, AppImage, Snap, GitHub.
+pub const CATS: [&str; 6] = [
+    "All apps", "Native", "Flatpak", "AppImage", "Snap", "GitHub",
+];
 
 #[derive(Default)]
 pub struct UpdatesState {
@@ -143,6 +209,10 @@ impl UpdatesState {
         self.items.iter().find(|u| match (u.source, e.kind) {
             (updates::Source::Flatpak, Kind::Flatpak) => u.app_id() == e.id,
             (updates::Source::Snap, Kind::Snap) => u.id == e.id,
+            (updates::Source::GitHub, _) => e
+                .github
+                .as_deref()
+                .is_some_and(|r| r.eq_ignore_ascii_case(&u.id)),
             _ => false,
         })
     }
@@ -155,6 +225,8 @@ pub struct DetailState {
     pub man: Option<String>,
     pub scroll: u16,
     pub btn: usize,
+    /// A Flatpak's sandbox permissions, read when the page opens.
+    pub perms: Option<Result<[bool; 4], String>>,
 }
 
 pub struct HubDetailState {
@@ -378,14 +450,21 @@ impl App {
         };
     }
 
-    pub fn check_updates(&mut self) {
+    /// Look for updates in the background. `force` asks GitHub again even if it was asked
+    /// less than a day ago.
+    pub fn check_updates(&mut self, force: bool) {
         self.upd.req += 1;
         self.upd.checking = true;
         let req = self.upd.req;
         let tx = self.tx.clone();
         let extra = self.cfg.extra_flatpak_dirs.clone();
+        let gh = self.cfg.github_enabled.then(|| github::CheckInput {
+            repos: self.cfg.github_repos.clone(),
+            include_self: true,
+            force,
+        });
         std::thread::spawn(move || {
-            let _ = tx.send(Bg::Updates(req, updates::check_all(&extra)));
+            let _ = tx.send(Bg::Updates(req, updates::check_all(&extra, gh)));
         });
     }
 
@@ -394,14 +473,14 @@ impl App {
     pub fn after_external_change(&mut self) {
         self.rescan();
         if self.upd.checked_at.is_some() {
-            self.check_updates();
+            self.check_updates(false);
         }
     }
 
     fn open_updates(&mut self) {
         self.go(Screen::Updates);
         if self.upd.checked_at.is_none() && !self.upd.checking {
-            self.check_updates();
+            self.check_updates(false);
         }
     }
 
@@ -418,21 +497,31 @@ impl App {
     // ---------- navigation ----------
 
     fn go(&mut self, s: Screen) {
+        if s == Screen::Downloads {
+            // the newest job is nearly always the one you came to see
+            self.dl_sel = self.jobs.list.len().saturating_sub(1);
+        }
         if self.screen != s {
             self.back_stack.push(self.screen);
             self.screen = s;
         }
     }
 
-    fn back(&mut self) {
+    pub fn back(&mut self) {
         self.screen = self.back_stack.pop().unwrap_or(Screen::Main);
         if self.screen == Screen::Main {
             self.back_stack.clear();
         }
     }
 
+    /// The actions on the right of the top bar.
     pub fn top_buttons(&self) -> Vec<Hit> {
         let mut v = Vec::new();
+        match self.screen {
+            Screen::Main => v.push(Hit::MainSearch),
+            Screen::Flathub => v.push(Hit::HubSearch),
+            _ => {}
+        }
         if self.cfg.flathub_enabled {
             v.push(Hit::TopFlathub);
         }
@@ -442,21 +531,26 @@ impl App {
         v
     }
 
-    pub fn kind_tab_kind(&self, tab: usize) -> Option<Kind> {
-        if tab == 0 {
-            None
-        } else {
-            Kind::LOCAL.get(tab - 1).copied()
+    /// Does `a` belong in side-menu category `tab`?
+    pub fn in_cat(a: &AppEntry, tab: usize) -> bool {
+        match tab {
+            0 => true,
+            5 => a.github.is_some() || a.kind == Kind::GitHub,
+            t => Kind::LOCAL.get(t - 1).is_some_and(|k| a.kind == *k),
         }
+    }
+
+    pub fn cat_count(&self, tab: usize) -> usize {
+        self.apps.iter().filter(|a| Self::in_cat(a, tab)).count()
     }
 
     pub fn filtered(&self) -> Vec<usize> {
         let f = self.filter.to_lowercase();
-        let k = self.kind_tab_kind(self.kind_tab);
+        let tab = self.kind_tab;
         self.apps
             .iter()
             .enumerate()
-            .filter(|(_, a)| k.is_none_or(|k| a.kind == k))
+            .filter(|(_, a)| Self::in_cat(a, tab))
             .filter(|(_, a)| {
                 f.is_empty()
                     || a.name.to_lowercase().contains(&f)
@@ -497,6 +591,7 @@ impl App {
             .and_then(|p| load_pixels(p, BIG_ICON, BIG_ICON));
         let desc = system::local_description(&entry);
         let man = system::man_page(&entry);
+        let perms = (entry.kind == Kind::Flatpak).then(|| system::read_perms(&entry));
         self.detail = Some(DetailState {
             entry,
             big,
@@ -504,6 +599,7 @@ impl App {
             man,
             scroll: 0,
             btn: 0,
+            perms,
         });
         self.go(Screen::Detail);
     }
@@ -650,12 +746,23 @@ impl App {
         self.go(Screen::Options);
     }
 
-    pub fn options_rows(&self) -> usize {
-        if matches!(self.opts.current, Some(Ok(_))) {
-            OPT_APPLY + 1
-        } else {
-            OPT_PERM0
+    pub fn option_items(&self) -> Vec<OptItem> {
+        let mut v = vec![
+            OptItem::Flathub,
+            OptItem::Theme,
+            OptItem::AutoUpdate,
+            OptItem::SideMenu,
+            OptItem::GitHub,
+        ];
+        if self.cfg.github_enabled {
+            v.extend((0..self.cfg.github_repos.len()).map(OptItem::Repo));
+            v.push(OptItem::AddRepo);
         }
+        if matches!(self.opts.current, Some(Ok(_))) {
+            v.extend((0..4).map(OptItem::Perm));
+            v.push(OptItem::Apply);
+        }
+        v
     }
 
     // ---------- background + jobs ----------
@@ -755,10 +862,12 @@ impl App {
                         d.big = Some(px);
                     }
                 }
+                Bg::GhReleases(req, repo, res) => self.gh_releases(req, repo, res),
             }
         }
         let mut rescan = false;
         let mut toasts = Vec::new();
+        let mut followup = None;
         for j in self.jobs.list.iter_mut() {
             if j.notified {
                 continue;
@@ -769,6 +878,9 @@ impl App {
                     j.notified = true;
                     rescan = true;
                     toasts.push(format!("✔ {} finished", j.title));
+                    if let Some((title, cmd)) = j.shared.lock().unwrap().followup.take() {
+                        followup = Some(Suspend::Shell { cmd, title });
+                    }
                 }
                 Status::Failed(_) => {
                     j.notified = true;
@@ -779,10 +891,13 @@ impl App {
         if let Some(t) = toasts.pop() {
             self.toast(t);
         }
+        if followup.is_some() && self.suspend.is_none() {
+            self.suspend = followup;
+        }
         if rescan {
             self.rescan();
             if self.upd.checked_at.is_some() {
-                self.check_updates();
+                self.check_updates(false);
             }
         }
         if self
@@ -820,6 +935,19 @@ impl App {
     // ---------- actions ----------
 
     fn launch(&mut self, e: &AppEntry) {
+        if e.terminal {
+            match system::launch_argv(e) {
+                Ok((argv, env)) => {
+                    self.suspend = Some(Suspend::Run {
+                        argv,
+                        env,
+                        title: e.name.clone(),
+                    })
+                }
+                Err(err) => self.message("Launch failed", err),
+            }
+            return;
+        }
         match system::launch(e) {
             Ok(()) => self.toast(format!("▶ Launched {}", e.name)),
             Err(err) => self.message("Launch failed", err),
@@ -827,7 +955,19 @@ impl App {
     }
 
     fn ask_uninstall(&mut self, e: AppEntry) {
-        let plan = system::uninstall_plan(&e);
+        let plan = match &e.github {
+            Some(repo) => {
+                let files = github::uninstall_files(repo);
+                if files.is_empty() {
+                    UninstallPlan::Unsupported(format!(
+                        "app_killer has no record of installing github.com/{repo}, so it can't tell which files to remove."
+                    ))
+                } else {
+                    UninstallPlan::DeleteFiles(files)
+                }
+            }
+            None => system::uninstall_plan(&e),
+        };
         let body = match &plan {
             UninstallPlan::Unsupported(m) => {
                 self.message("Can't uninstall", m.clone());
@@ -842,7 +982,11 @@ impl App {
                 )
             }
             UninstallPlan::DeleteFiles(files) => format!(
-                "These files will be deleted:\n\n{}",
+                "{}These files will be deleted:\n\n{}",
+                e.github
+                    .as_ref()
+                    .map(|r| format!("github.com/{r} will no longer be tracked.\n"))
+                    .unwrap_or_default(),
                 files
                     .iter()
                     .map(|f| format!("  {}", f.display()))
@@ -853,7 +997,7 @@ impl App {
         self.modal = Modal::Confirm {
             title: format!("Uninstall {}?", e.name),
             body,
-            yes: "🗑  Yes, uninstall (y)".into(),
+            yes: "✖  Yes, uninstall (y)".into(),
             action: Confirmed::Uninstall(Box::new(e), plan),
         };
     }
@@ -879,13 +1023,24 @@ impl App {
                 let errs: Vec<String> = files
                     .iter()
                     .filter_map(|f| {
-                        std::fs::remove_file(f)
-                            .err()
-                            .map(|er| format!("{}: {er}", f.display()))
+                        // Folders only ever come from GitHub installs, inside app_killer's own.
+                        let r = if f.is_dir() && github::owned_path(f) {
+                            std::fs::remove_dir_all(f)
+                        } else {
+                            std::fs::remove_file(f)
+                        };
+                        r.err().map(|er| format!("{}: {er}", f.display()))
                     })
                     .collect();
+                if let Some(repo) = &e.github {
+                    github::forget(repo);
+                    self.cfg
+                        .github_repos
+                        .retain(|t| !t.repo.eq_ignore_ascii_case(repo));
+                    self.cfg.save();
+                }
                 if errs.is_empty() {
-                    self.toast(format!("🗑 Removed {}", e.name));
+                    self.toast(format!("✖ Removed {}", e.name));
                 } else {
                     self.message("Uninstall problems", errs.join("\n"));
                 }
@@ -925,6 +1080,13 @@ impl App {
             }
             body.push('\n');
         }
+        if !plan.github.is_empty() {
+            body.push_str("Download from GitHub, check the checksum, then install:\n");
+            for g in &plan.github {
+                body.push_str(&format!("  {} → {} ({})\n", g.repo, g.tag, g.asset.name));
+            }
+            body.push('\n');
+        }
         if !plan.shell.is_empty() {
             body.push_str("Needs administrator rights; app_killer will pause and run:\n");
             for c in &plan.shell {
@@ -949,6 +1111,9 @@ impl App {
     }
 
     fn do_update(&mut self, plan: UpdatePlan) {
+        for g in plan.github {
+            self.github_job(g, "Update");
+        }
         for j in plan.jobs {
             let (argv, env) = (j.argv, j.env);
             self.jobs
@@ -979,7 +1144,261 @@ impl App {
         }
     }
 
+    // ---------- GitHub ----------
+
+    /// Download, verify and install a GitHub release in the background.
+    fn github_job(&mut self, p: github::Pending, verb: &'static str) {
+        let title = format!("{verb} {} {}", p.name, p.tag);
+        self.jobs
+            .spawn(title, Some(p.repo.clone()), verb, move |ctx| {
+                github::run_install(ctx, &p)
+            });
+    }
+
+    /// Open the "Install from GitHub" dialog, optionally with a repository filled in.
+    pub fn open_github(&mut self, input: &str) {
+        if !self.cfg.github_enabled {
+            self.toast("GitHub is off; turn it on in Options (o) first");
+            return;
+        }
+        let mut f = GhForm {
+            input: input.to_string(),
+            editing: input.is_empty(),
+            prereleases: false,
+            status: GhStatus::Idle,
+            repo: None,
+            releases: vec![],
+            release: None,
+            picks: vec![],
+            hidden: 0,
+            pick: 0,
+            row: 0,
+            req: 0,
+        };
+        if !input.is_empty() {
+            self.gh_fetch(&mut f);
+        }
+        self.modal = Modal::GitHub(Box::new(f));
+    }
+
+    fn gh_fetch(&mut self, f: &mut GhForm) {
+        let Some(repo) = github::parse_repo(&f.input) else {
+            f.status = GhStatus::Error("Type owner/name or paste a github.com link.".into());
+            return;
+        };
+        if github::self_repo().is_some_and(|r| r.eq_ignore_ascii_case(&repo)) {
+            f.status = GhStatus::Error(
+                "That's app_killer itself: it updates from the Updates screen once GitHub is on."
+                    .into(),
+            );
+            return;
+        }
+        if let Some(t) = self.cfg.tracked(&repo) {
+            f.prereleases = t.prereleases;
+        }
+        f.req = f.req.wrapping_add(1);
+        f.status = GhStatus::Loading;
+        f.repo = Some(repo.clone());
+        f.editing = false;
+        let (req, tx) = (f.req, self.tx.clone());
+        std::thread::spawn(move || {
+            let res = github::fetch_releases(&repo);
+            let _ = tx.send(Bg::GhReleases(req, repo, res));
+        });
+    }
+
+    fn gh_releases(&mut self, req: u64, repo: String, res: Result<Vec<Release>, String>) {
+        let hint = self.cfg.tracked(&repo).and_then(|t| t.asset_hint.clone());
+        let Modal::GitHub(f) = &mut self.modal else {
+            return;
+        };
+        if f.req != req || f.repo.as_deref() != Some(&repo) {
+            return;
+        }
+        match res {
+            Ok(rels) => {
+                f.releases = rels;
+                Self::gh_choose(f, hint.as_deref());
+            }
+            Err(e) => f.status = GhStatus::Error(e),
+        }
+    }
+
+    /// Pick the newest suitable release and its best file.
+    fn gh_choose(f: &mut GhForm, hint: Option<&str>) {
+        let Some(rel) = github::latest(&f.releases, f.prereleases).cloned() else {
+            f.status = GhStatus::Error(if f.releases.is_empty() {
+                "This repository has no releases.".into()
+            } else {
+                "Only pre-releases are published; tick \"Include pre-releases\" to see them.".into()
+            });
+            f.release = None;
+            f.picks.clear();
+            return;
+        };
+        let (picks, hidden) = github::candidates(&rel, github::arch(), &github::USER_KINDS);
+        f.pick = hint
+            .and_then(|h| github::pick_for(&rel, Some(h)))
+            .and_then(|p| picks.iter().position(|x| *x == p))
+            .unwrap_or(0);
+        f.hidden = hidden;
+        f.status = if picks.is_empty() {
+            GhStatus::Error(format!(
+                "Release {} has no file app_killer can install on this computer ({}): it installs AppImages, archives, single programs and Flatpak bundles.",
+                rel.tag,
+                github::arch().label()
+            ))
+        } else {
+            GhStatus::Ready
+        };
+        f.row = if github::ambiguous(&picks) {
+            2 + f.pick
+        } else {
+            2 + picks.len()
+        };
+        f.picks = picks;
+        f.release = Some(rel);
+    }
+
+    fn gh_install(&mut self) {
+        let Modal::GitHub(f) = std::mem::replace(&mut self.modal, Modal::None) else {
+            return;
+        };
+        let (Some(repo), Some(rel), Some(pick)) = (
+            f.repo.clone(),
+            f.release.clone(),
+            f.picks.get(f.pick).cloned(),
+        ) else {
+            self.modal = Modal::GitHub(f);
+            return;
+        };
+        let t = TrackedRepo {
+            repo: repo.clone(),
+            prereleases: f.prereleases,
+            asset_hint: Some(github::hint_for(&pick.asset.name, &rel.tag)),
+        };
+        match self
+            .cfg
+            .github_repos
+            .iter_mut()
+            .find(|x| x.repo.eq_ignore_ascii_case(&repo))
+        {
+            Some(x) => *x = t,
+            None => self.cfg.github_repos.push(t),
+        }
+        self.cfg.save();
+        let name = repo.rsplit('/').next().unwrap_or(&repo).to_string();
+        self.github_job(
+            github::Pending {
+                repo,
+                name: name.clone(),
+                tag: rel.tag.clone(),
+                asset: pick.asset,
+                kind: pick.kind,
+                is_self: false,
+                release: rel,
+            },
+            "Install",
+        );
+        self.toast(format!(
+            "⬇ Installing {name} from GitHub — progress in Downloads (d)"
+        ));
+    }
+
+    fn gh_key(&mut self, k: KeyEvent) {
+        let Modal::GitHub(f) = &mut self.modal else {
+            return;
+        };
+        if f.editing {
+            match k.code {
+                KeyCode::Enter => {
+                    let mut f = match std::mem::replace(&mut self.modal, Modal::None) {
+                        Modal::GitHub(f) => f,
+                        _ => return,
+                    };
+                    self.gh_fetch(&mut f);
+                    self.modal = Modal::GitHub(f);
+                }
+                KeyCode::Esc => self.modal = Modal::None,
+                KeyCode::Down | KeyCode::Tab => {
+                    f.editing = false;
+                    f.row = 1;
+                }
+                KeyCode::Backspace => {
+                    f.input.pop();
+                }
+                KeyCode::Char(c) => f.input.push(c),
+                _ => {}
+            }
+            return;
+        }
+        let rows = f.rows();
+        match k.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.modal = Modal::None,
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
+                f.row = (f.row + rows - 1) % rows
+            }
+            KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => f.row = (f.row + 1) % rows,
+            KeyCode::Left | KeyCode::Right if f.row >= f.install_row() => {
+                f.row = if f.row == f.install_row() {
+                    f.row + 1
+                } else {
+                    f.install_row()
+                }
+            }
+            KeyCode::Char('i') => {
+                if f.status == GhStatus::Ready {
+                    self.gh_install();
+                }
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                let row = f.row;
+                self.activate(Hit::GhRow(row));
+            }
+            _ => {}
+        }
+    }
+
+    fn gh_row(&mut self, row: usize) {
+        let hint = {
+            let Modal::GitHub(f) = &self.modal else {
+                return;
+            };
+            f.repo
+                .as_deref()
+                .and_then(|r| self.cfg.tracked(r))
+                .and_then(|t| t.asset_hint.clone())
+        };
+        let Modal::GitHub(f) = &mut self.modal else {
+            return;
+        };
+        f.row = row;
+        match row {
+            0 => f.editing = true,
+            1 => {
+                f.prereleases = !f.prereleases;
+                if !f.releases.is_empty() {
+                    Self::gh_choose(f, hint.as_deref());
+                }
+            }
+            r if r < f.install_row() => f.pick = r - 2,
+            r if r == f.install_row() => {
+                if f.status == GhStatus::Ready {
+                    self.gh_install();
+                }
+            }
+            _ => self.modal = Modal::None,
+        }
+    }
+
     pub fn handle_drop(&mut self, text: &str) {
+        let trimmed = text.trim();
+        if trimmed.contains("github.com/") && !trimmed.contains('\n') {
+            if let Some(repo) = github::parse_repo(trimmed) {
+                self.open_github(&repo);
+                return;
+            }
+        }
         let Some(path) = parse_dropped(text) else {
             return;
         };
@@ -1179,6 +1598,9 @@ impl App {
                 self.sel = 0;
                 self.scroll = 0;
             }
+            Hit::Back => self.back(),
+            Hit::AddGitHub => self.open_github(""),
+            Hit::GhRow(r) => self.gh_row(r),
             Hit::Card(i) => {
                 self.sel = i;
                 self.top_focus = None;
@@ -1249,7 +1671,7 @@ impl App {
             }
             Hit::BtnUpdCheck => {
                 if !self.upd.checking {
-                    self.check_updates();
+                    self.check_updates(true);
                 }
             }
             Hit::BtnUpdSelected => self.ask_update(false),
@@ -1265,7 +1687,11 @@ impl App {
                 let Some(d) = &self.detail else { return };
                 let e = d.entry.clone();
                 match hit {
-                    Hit::BtnPrimary => match self.jobs.active_for(&e.id).map(|j| j.id) {
+                    Hit::BtnPrimary => match self
+                        .jobs
+                        .active_for(e.github.as_deref().unwrap_or(&e.id))
+                        .map(|j| j.id)
+                    {
                         Some(jid) => {
                             self.log_scroll = None;
                             self.go(Screen::JobLog(jid));
@@ -1309,17 +1735,22 @@ impl App {
     }
 
     fn cycle_theme(&mut self, d: isize) {
-        let n = crate::theme::THEMES.len() as isize;
+        let names = crate::theme::names();
+        let n = names.len() as isize;
         let cur = crate::theme::index_of(&self.cfg.theme) as isize;
-        let next = crate::theme::THEMES[((cur + d) % n + n) as usize % n as usize].name;
+        let next = names[((cur + d) % n + n) as usize % n as usize];
         self.cfg.theme = next.to_string();
         self.cfg.save();
         self.toast(format!("Theme: {next}"));
     }
 
     fn activate_option(&mut self) {
-        match self.opts.row {
-            OPT_FLATHUB => {
+        let items = self.option_items();
+        let Some(&item) = items.get(self.opts.row) else {
+            return;
+        };
+        match item {
+            OptItem::Flathub => {
                 self.cfg.flathub_enabled = !self.cfg.flathub_enabled;
                 self.cfg.save();
                 self.toast(if self.cfg.flathub_enabled {
@@ -1328,13 +1759,45 @@ impl App {
                     "Flathub disabled"
                 });
             }
-            OPT_THEME => self.cycle_theme(1),
-            OPT_AUTOUPDATE => {
+            OptItem::Theme => self.cycle_theme(1),
+            OptItem::AutoUpdate => {
                 self.cfg.check_updates_on_startup = !self.cfg.check_updates_on_startup;
                 self.cfg.save();
             }
-            3..=6 => self.opts.desired[self.opts.row - OPT_PERM0] ^= true,
-            OPT_APPLY => {
+            OptItem::SideMenu => {
+                self.cfg.side_menu = !self.cfg.side_menu;
+                self.cfg.save();
+            }
+            OptItem::GitHub => {
+                self.cfg.github_enabled = !self.cfg.github_enabled;
+                self.cfg.save();
+                if self.cfg.github_enabled {
+                    self.toast(
+                        "GitHub on: app_killer now checks its own releases and the repos you add",
+                    );
+                    self.check_updates(false);
+                } else {
+                    self.toast("GitHub off: app_killer no longer contacts GitHub");
+                    self.upd
+                        .items
+                        .retain(|u| u.source != updates::Source::GitHub);
+                }
+            }
+            OptItem::Repo(i) => {
+                if let Some(t) = self.cfg.github_repos.get_mut(i) {
+                    t.prereleases = !t.prereleases;
+                    let msg = format!(
+                        "{}: pre-releases {}",
+                        t.repo,
+                        if t.prereleases { "included" } else { "skipped" }
+                    );
+                    self.cfg.save();
+                    self.toast(msg);
+                }
+            }
+            OptItem::AddRepo => self.open_github(""),
+            OptItem::Perm(i) => self.opts.desired[i] ^= true,
+            OptItem::Apply => {
                 let (Some(t), Some(Ok(cur))) = (&self.opts.target, &self.opts.current) else {
                     return;
                 };
@@ -1351,7 +1814,66 @@ impl App {
                     Err(e) => self.message("Couldn't change permissions", e),
                 }
             }
-            _ => {}
+        }
+    }
+
+    /// Save the current theme as an editable theme file (same format as play_killer's).
+    fn export_theme(&mut self) {
+        let Some(dir) = Config::dir().map(|d| d.join("themes")) else {
+            return;
+        };
+        let base = crate::theme::source(&self.cfg.theme);
+        let stem = format!("my-{}", base.name);
+        let name = (1..)
+            .map(|i| {
+                if i == 1 {
+                    stem.clone()
+                } else {
+                    format!("{stem}-{i}")
+                }
+            })
+            .find(|n| !dir.join(format!("{n}.theme")).exists() && !crate::theme::is_builtin(n))
+            .unwrap_or(stem);
+        let mut t = base;
+        t.name = Box::leak(name.clone().into_boxed_str());
+        let path = dir.join(format!("{name}.theme"));
+        let res = std::fs::create_dir_all(&dir)
+            .and_then(|_| std::fs::write(&path, crate::theme::serialize(&t)));
+        match res {
+            Ok(()) => {
+                let errors = crate::theme::load(&dir);
+                self.cfg.theme = name;
+                self.cfg.save();
+                if errors.is_empty() {
+                    self.message(
+                        "Theme saved",
+                        format!("Saved as {}.\n\nEdit the colours in any text editor, then restart app_killer (or pick the theme again) to see them. The file also works in play_killer.", path.display()),
+                    );
+                } else {
+                    self.message("Theme files", errors.join("\n"));
+                }
+            }
+            Err(e) => self.message(
+                "Couldn't save the theme",
+                format!("{}: {e}", path.display()),
+            ),
+        }
+    }
+
+    /// Stop tracking the repository on the selected Options row (the app stays installed).
+    fn untrack_selected(&mut self) {
+        let items = self.option_items();
+        if let Some(OptItem::Repo(i)) = items.get(self.opts.row) {
+            let t = self.cfg.github_repos.remove(*i);
+            self.cfg.save();
+            self.upd.items.retain(|u| {
+                !(u.source == updates::Source::GitHub && u.id.eq_ignore_ascii_case(&t.repo))
+            });
+            self.toast(format!(
+                "Stopped tracking {} (anything installed stays installed)",
+                t.repo
+            ));
+            self.opts.row = self.opts.row.min(self.option_items().len() - 1);
         }
     }
 
@@ -1396,6 +1918,7 @@ impl App {
     pub fn on_paste(&mut self, s: &str) {
         match &mut self.modal {
             Modal::PathInput(buf) => buf.push_str(s.trim()),
+            Modal::GitHub(f) if f.editing => f.input.push_str(s.trim()),
             Modal::Install(f) if f.editing => f.custom.push_str(s.trim()),
             _ if self.screen == Screen::Main && self.searching => self.filter.push_str(s.trim()),
             _ if self.screen == Screen::Flathub && self.hub.searching => {
@@ -1582,6 +2105,7 @@ impl App {
                     _ => {}
                 }
             }
+            Modal::GitHub(_) => self.gh_key(k),
             Modal::None => {}
         }
     }
@@ -1634,11 +2158,20 @@ impl App {
             KeyCode::Char('u') => self.open_updates(),
             KeyCode::Char('f') => self.open_flathub(),
             KeyCode::Char('i') => self.modal = Modal::PathInput(String::new()),
+            KeyCode::Char('a') => self.open_github(""),
+            KeyCode::F(3) => {
+                self.cfg.side_menu = !self.cfg.side_menu;
+                self.cfg.save();
+            }
+            KeyCode::Char('[') => {
+                self.activate(Hit::KindTab((self.kind_tab + CATS.len() - 1) % CATS.len()))
+            }
+            KeyCode::Char(']') => self.activate(Hit::KindTab((self.kind_tab + 1) % CATS.len())),
             KeyCode::Char('r') => {
                 self.rescan();
                 self.toast("Rescanning installed software…");
             }
-            KeyCode::Char(c @ '1'..='5') => self.activate(Hit::KindTab(c as usize - '1' as usize)),
+            KeyCode::Char(c @ '1'..='6') => self.activate(Hit::KindTab(c as usize - '1' as usize)),
             KeyCode::Up | KeyCode::Char('k') if self.sel < self.cols => self.top_focus = Some(0),
             code => {
                 move_grid(&mut self.sel, n, self.cols, code);
@@ -1701,7 +2234,9 @@ impl App {
     }
 
     fn options_key(&mut self, k: KeyEvent) {
-        let rows = self.options_rows();
+        let items = self.option_items();
+        let rows = items.len();
+        let cur = items.get(self.opts.row).copied();
         match k.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.back(),
             KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
@@ -1711,11 +2246,21 @@ impl App {
                 self.opts.row = (self.opts.row + 1) % rows
             }
             KeyCode::Enter | KeyCode::Char(' ') => self.activate_option(),
-            KeyCode::Left | KeyCode::Char('h') if self.opts.row == 1 => self.cycle_theme(-1),
-            KeyCode::Right | KeyCode::Char('l') if self.opts.row == 1 => self.cycle_theme(1),
-            KeyCode::Char('a') if rows > OPT_PERM0 => {
-                self.opts.row = OPT_APPLY;
-                self.activate_option();
+            KeyCode::Left | KeyCode::Char('h') if cur == Some(OptItem::Theme) => {
+                self.cycle_theme(-1)
+            }
+            KeyCode::Right | KeyCode::Char('l') if cur == Some(OptItem::Theme) => {
+                self.cycle_theme(1)
+            }
+            KeyCode::Char('e') if cur == Some(OptItem::Theme) => self.export_theme(),
+            KeyCode::Delete | KeyCode::Char('x') if matches!(cur, Some(OptItem::Repo(_))) => {
+                self.untrack_selected()
+            }
+            KeyCode::Char('a') => {
+                if let Some(i) = items.iter().position(|x| *x == OptItem::Apply) {
+                    self.opts.row = i;
+                    self.activate_option();
+                }
             }
             _ => {}
         }

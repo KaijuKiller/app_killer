@@ -9,29 +9,35 @@ pub enum Kind {
     Flatpak,
     AppImage,
     Snap,
+    /// Installed by app_killer from a GitHub release (not an AppImage).
+    GitHub,
     Flathub,
 }
 
 impl Kind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Kind::Native => "NATIVE",
-            Kind::Flatpak => "FLATPAK",
-            Kind::AppImage => "APPIMAGE",
-            Kind::Snap => "SNAP",
-            Kind::Flathub => "FLATHUB",
-        }
-    }
     pub fn color(self) -> Color {
         match self {
             Kind::Native => Color::Rgb(46, 140, 67),
             Kind::Flatpak => Color::Rgb(58, 110, 210),
             Kind::AppImage => Color::Rgb(150, 80, 190),
             Kind::Snap => Color::Rgb(210, 105, 30),
+            Kind::GitHub => Color::Rgb(110, 110, 120),
             Kind::Flathub => Color::Rgb(90, 90, 100),
         }
     }
     pub const LOCAL: [Kind; 4] = [Kind::Native, Kind::Flatpak, Kind::AppImage, Kind::Snap];
+
+    /// How the kind reads in running text: "Flatpak", "AppImage".
+    pub fn title(self) -> &'static str {
+        match self {
+            Kind::Native => "Native",
+            Kind::Flatpak => "Flatpak",
+            Kind::AppImage => "AppImage",
+            Kind::Snap => "Snap",
+            Kind::GitHub => "GitHub",
+            Kind::Flathub => "Flathub",
+        }
+    }
 }
 
 /// RGBA pixel rows.
@@ -64,6 +70,10 @@ pub struct AppEntry {
     pub flatpak_scope: Option<String>,
     /// Custom installation directory (FLATPAK_USER_DIR) if not a standard one.
     pub flatpak_dir: Option<PathBuf>,
+    /// `owner/name` when app_killer installed it from a GitHub release.
+    pub github: Option<String>,
+    /// The desktop entry says it runs in a terminal.
+    pub terminal: bool,
     pub hub: HubMeta,
 }
 
@@ -82,6 +92,8 @@ impl AppEntry {
             kind,
             flatpak_scope: None,
             flatpak_dir: None,
+            github: None,
+            terminal: false,
             hub: HubMeta::default(),
         }
     }

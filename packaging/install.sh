@@ -26,10 +26,11 @@ fi
 BIN="$PREFIX/bin/app_killer"
 DESKTOP="$PREFIX/share/applications/app_killer.desktop"
 MAN="$PREFIX/share/man/man1/app_killer.1"
+ICON="$PREFIX/share/icons/hicolor/scalable/apps/app_killer.svg"
 DOCDIR="$PREFIX/share/doc/app_killer"
 
 if [ "$MODE" = uninstall ]; then
-  rm -f "$BIN" "$DESKTOP" "$MAN"
+  rm -f "$BIN" "$DESKTOP" "$MAN" "$ICON"
   rm -rf "$DOCDIR"
   echo "app_killer removed from $PREFIX"
   exit 0
@@ -49,6 +50,8 @@ install -d "$PREFIX/bin" "$PREFIX/share/applications" "$PREFIX/share/man/man1" "
 install -m 755 "$HERE/app_killer" "$BIN"
 install -m 644 "$HERE/app_killer.desktop" "$DESKTOP"
 install -m 644 "$HERE/app_killer.1" "$MAN"
+install -d "$(dirname "$ICON")"
+install -m 644 "$HERE/app_killer.svg" "$ICON"
 for f in README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md RUST-STD-LICENSES.html; do
   [ -f "$HERE/$f" ] && install -m 644 "$HERE/$f" "$DOCDIR/$f"
 done

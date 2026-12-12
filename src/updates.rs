@@ -19,6 +19,7 @@ pub enum Source {
     Zypper,
     Pacman,
     Snap,
+    GitHub,
 }
 
 impl Source {
@@ -30,12 +31,14 @@ impl Source {
             Source::Zypper => "ZYPPER",
             Source::Pacman => "PACMAN",
             Source::Snap => "SNAP",
+            Source::GitHub => "GITHUB",
         }
     }
     pub fn color(self) -> Color {
         match self {
             Source::Flatpak => Kind::Flatpak.color(),
             Source::Snap => Kind::Snap.color(),
+            Source::GitHub => Kind::GitHub.color(),
             _ => Kind::Native.color(),
         }
     }
@@ -54,6 +57,8 @@ pub struct Update {
     /// Extra environment (FLATPAK_USER_DIR for custom installations).
     pub env: Vec<(String, String)>,
     pub selected: bool,
+    /// For GitHub: the release file to download and install.
+    pub gh: Option<Box<crate::github::Pending>>,
 }
 
 impl Update {
@@ -110,7 +115,10 @@ pub fn native_source() -> Option<Source> {
     }
 }
 
-pub fn check_all(extra_flatpak_dirs: &[PathBuf]) -> CheckResult {
+pub fn check_all(
+    extra_flatpak_dirs: &[PathBuf],
+    gh: Option<crate::github::CheckInput>,
+) -> CheckResult {
     let mut r = CheckResult::default();
     if which("flatpak").is_some() {
         let mut installs: Vec<(&str, Env, String)> = vec![
@@ -137,6 +145,24 @@ pub fn check_all(extra_flatpak_dirs: &[PathBuf]) -> CheckResult {
     }
     if which("snap").is_some() {
         check_snap(&mut r);
+    }
+    if let Some(input) = gh {
+        r.sources.push("GitHub".into());
+        let (found, notes) = crate::github::check(&input);
+        r.notes.extend(notes);
+        for f in found {
+            r.items.push(Update {
+                source: Source::GitHub,
+                id: f.repo,
+                name: f.name,
+                current: f.current,
+                new: f.pending.tag.clone(),
+                scope: String::new(),
+                env: vec![],
+                selected: false,
+                gh: Some(Box::new(f.pending)),
+            });
+        }
     }
     if r.sources.is_empty() {
         r.notes.push(
@@ -222,6 +248,7 @@ fn check_flatpak(scope: &str, env: &[(String, String)], label: &str, r: &mut Che
                     scope: scope.to_string(),
                     env: env.to_vec(),
                     selected: false,
+                    gh: None,
                 });
             }
         }
@@ -240,6 +267,7 @@ fn native_item(source: Source, name: &str, current: &str, new: &str) -> Update {
         scope: String::new(),
         env: vec![],
         selected: false,
+        gh: None,
     }
 }
 
@@ -353,6 +381,8 @@ pub struct UpdatePlan {
     /// Need root: run in the real terminal so sudo can prompt.
     pub shell: Vec<String>,
     pub notes: Vec<String>,
+    /// GitHub releases to download, verify and install (background jobs).
+    pub github: Vec<crate::github::Pending>,
 }
 
 fn is_root() -> bool {
@@ -410,6 +440,12 @@ pub fn plan(items: &[&Update], all: bool) -> UpdatePlan {
             app_id,
         });
     }
+    // GitHub: one job per repository.
+    for u in items.iter().filter(|u| u.source == Source::GitHub) {
+        if let Some(g) = &u.gh {
+            p.github.push((**g).clone());
+        }
+    }
     // Native + Snap.
     let names = |s: Source| -> Vec<String> {
         items
@@ -445,7 +481,7 @@ pub fn plan(items: &[&Update], all: bool) -> UpdatePlan {
             }
             (Source::Snap, true) => "snap refresh".to_string(),
             (Source::Snap, false) => format!("snap refresh {pk}"),
-            (Source::Flatpak, _) => unreachable!(),
+            (Source::Flatpak | Source::GitHub, _) => unreachable!(),
         };
         p.shell.push(sudo(&cmd));
     }
@@ -476,6 +512,7 @@ mod tests {
             scope: scope.into(),
             env: vec![],
             selected: false,
+            gh: None,
         }
     }
 

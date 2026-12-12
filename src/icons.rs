@@ -2,7 +2,7 @@
 //! Icon lookup (freedesktop icon themes) and rendering icons as half-block pixel art.
 use crate::model::Pixels;
 use crate::scan::xdg_data_dirs;
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -186,57 +186,6 @@ pub fn pixels_to_lines(px: &Pixels) -> Vec<Line<'static>> {
         }
         lines.push(Line::from(spans));
         y += 2;
-    }
-    lines
-}
-
-/// A coloured tile with the app's initials, used when no icon can be found.
-pub fn fallback_lines(name: &str, cols: usize, rows: usize) -> Vec<Line<'static>> {
-    let h = name
-        .bytes()
-        .fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
-    let palette = [
-        (198, 70, 70),
-        (70, 150, 198),
-        (90, 170, 90),
-        (190, 140, 50),
-        (150, 90, 190),
-        (60, 160, 150),
-        (200, 90, 140),
-    ];
-    let (r, g, b) = palette[(h as usize) % palette.len()];
-    let col = Color::Rgb(r, g, b);
-    let initials: String = name
-        .split_whitespace()
-        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
-        .take(2)
-        .collect::<String>()
-        .to_uppercase();
-    let initials = if initials.is_empty() {
-        "?".to_string()
-    } else {
-        initials
-    };
-    let mut lines = Vec::new();
-    for row in 0..rows {
-        if row == 0 {
-            lines.push(Line::styled("▄".repeat(cols), Style::new().fg(col)));
-        } else if row == rows - 1 {
-            lines.push(Line::styled("▀".repeat(cols), Style::new().fg(col)));
-        } else if row == (rows - 1) / 2 {
-            let w = initials.chars().count();
-            let left = cols.saturating_sub(w) / 2;
-            let right = cols.saturating_sub(w + left);
-            lines.push(Line::styled(
-                format!("{}{}{}", " ".repeat(left), initials, " ".repeat(right)),
-                Style::new()
-                    .bg(col)
-                    .fg(Color::White)
-                    .add_modifier(Modifier::BOLD),
-            ));
-        } else {
-            lines.push(Line::styled(" ".repeat(cols), Style::new().bg(col)));
-        }
     }
     lines
 }

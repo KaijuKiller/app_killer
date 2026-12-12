@@ -1,7 +1,7 @@
 # Maintainer: kaiju_killer
 # Build from source on Arch Linux / Arch Linux ARM / Manjaro ARM:  makepkg -si
 pkgname=app_killer
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc="Terminal application browser for native packages, Flatpaks, AppImages and Snaps"
 arch=('aarch64' 'armv7h' 'x86_64')
@@ -25,6 +25,7 @@ package() {
   install -Dm755 target/release/app_killer "$pkgdir/usr/bin/app_killer"
   install -Dm644 packaging/app_killer.desktop "$pkgdir/usr/share/applications/app_killer.desktop"
   install -Dm644 packaging/app_killer.1 "$pkgdir/usr/share/man/man1/app_killer.1"
+  install -Dm644 packaging/app_killer.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/app_killer.svg"
   for f in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md packaging/RUST-STD-LICENSES.html; do
     install -Dm644 "$f" "$pkgdir/usr/share/licenses/$pkgname/$(basename "$f")"
   done

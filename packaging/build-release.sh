@@ -35,13 +35,14 @@ for spec in $TARGETS; do
   # ---- portable tarball ----
   P=$STAGE/app_killer-$VER-linux-$DEB
   mkdir -p "$P"
-  cp "$BIN" packaging/install.sh packaging/app_killer.desktop packaging/app_killer.1 README.md CHANGELOG.md $NOTICES "$P/"
+  cp "$BIN" packaging/install.sh packaging/app_killer.desktop packaging/app_killer.svg packaging/app_killer.1 README.md CHANGELOG.md $NOTICES "$P/"
   tar --owner=0 --group=0 --numeric-owner -C "$STAGE" -czf "$OUT/app_killer-$VER-linux-$DEB.tar.gz" "app_killer-$VER-linux-$DEB"
 
   # ---- shared install tree ----
   R=$STAGE/root-$DEB
   install -Dm755 "$BIN" "$R/usr/bin/app_killer"
   install -Dm644 packaging/app_killer.desktop "$R/usr/share/applications/app_killer.desktop"
+  install -Dm644 packaging/app_killer.svg "$R/usr/share/icons/hicolor/scalable/apps/app_killer.svg"
   install -d "$R/usr/share/man/man1"
   gzip -9n < packaging/app_killer.1 > "$R/usr/share/man/man1/app_killer.1.gz"
   chmod 644 "$R/usr/share/man/man1/app_killer.1.gz"

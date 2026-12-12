@@ -146,6 +146,7 @@ fn parse_desktop(path: &Path, id: &str, custom: Option<&PathBuf>) -> Option<AppE
         get("GenericName")
     };
     e.icon_name = get("Icon");
+    e.terminal = get("Terminal") == "true";
     e.exec = exec.clone();
     e.desktop_path = Some(path.to_path_buf());
     e.id = stem.clone();
@@ -170,6 +171,12 @@ fn parse_desktop(path: &Path, id: &str, custom: Option<&PathBuf>) -> Option<AppE
         e.kind = Kind::AppImage;
         if Path::new(&first).is_absolute() {
             e.appimage_path = Some(PathBuf::from(&first));
+        }
+    }
+    if let Some(repo) = kv.get("X-AppKiller-Repo").filter(|r| r.contains('/')) {
+        e.github = Some(repo.clone());
+        if e.kind == Kind::Native {
+            e.kind = Kind::GitHub;
         }
     }
     Some(e)

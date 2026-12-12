@@ -45,7 +45,11 @@ pub fn clean_exec(exec: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn launch(e: &AppEntry) -> Result<(), String> {
+/// Environment variables to set for a command.
+pub type Env = Vec<(String, String)>;
+
+/// The command line (and environment) that starts `e`.
+pub fn launch_argv(e: &AppEntry) -> Result<(Vec<String>, Env), String> {
     let (argv, env): (Vec<String>, Vec<(String, String)>) = match e.kind {
         Kind::Flatpak | Kind::Flathub => (
             vec!["flatpak".into(), "run".into(), e.id.clone()],
@@ -63,6 +67,12 @@ pub fn launch(e: &AppEntry) -> Result<(), String> {
     if which(&argv[0]).is_none() && !Path::new(&argv[0]).exists() {
         return Err(format!("Command not found: {}", argv[0]));
     }
+    Ok((argv, env))
+}
+
+/// Start a graphical app in the background, detached from app_killer.
+pub fn launch(e: &AppEntry) -> Result<(), String> {
+    let (argv, env) = launch_argv(e)?;
     let envs: String = env
         .iter()
         .map(|(k, v)| format!("{}={} ", k, shell_quote(v)))
@@ -358,6 +368,9 @@ pub fn uninstall_plan(e: &AppEntry) -> UninstallPlan {
             ],
             e.flatpak_env(),
         ),
+        Kind::GitHub => UninstallPlan::Unsupported(
+            "app_killer has no record of installing this app from GitHub.".into(),
+        ),
         Kind::Snap => {
             UninstallPlan::Interactive(format!("sudo snap remove {}", shell_quote(&e.id)))
         }
@@ -416,7 +429,7 @@ fn run_out(argv: &[&str]) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn owning_package(path: &Path) -> Option<(&'static str, String)> {
+pub fn owning_package(path: &Path) -> Option<(&'static str, String)> {
     let p = path.to_str()?;
     if which("dpkg-query").is_some() {
         if let Some(o) = run_out(&["dpkg-query", "-S", p]) {
