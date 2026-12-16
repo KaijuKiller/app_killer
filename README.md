@@ -149,26 +149,26 @@ Run `uname -m` if you're not sure:
 **Debian, Ubuntu, Raspberry Pi OS, Mint, DietPi**
 
 ```bash
-sudo apt install ./app-killer_0.7.0-1_arm64.deb
+sudo apt install ./app-killer_0.7.1-1_arm64.deb
 ```
 
 **Arch Linux, Arch Linux ARM, Manjaro**
 
 ```bash
-sudo pacman -U app_killer-0.7.0-1-aarch64.pkg.tar.xz
+sudo pacman -U app_killer-0.7.1-1-aarch64.pkg.tar.xz
 ```
 
 **Fedora, openSUSE** (builds an RPM from the source release)
 
 ```bash
-rpmbuild -ta app_killer-0.7.0-source.tar.gz
+rpmbuild -ta app_killer-0.7.1-source.tar.gz
 ```
 
 **Any distro, including Alpine, Void and Gentoo** (portable tarball)
 
 ```bash
-tar -xzf app_killer-0.7.0-linux-arm64.tar.gz
-cd app_killer-0.7.0-linux-arm64
+tar -xzf app_killer-0.7.1-linux-arm64.tar.gz
+cd app_killer-0.7.1-linux-arm64
 ./app_killer              # run it straight away, or:
 ./install.sh              # install (system-wide as root, else into ~/.local)
 ./install.sh --uninstall  # remove it again

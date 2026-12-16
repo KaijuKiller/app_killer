@@ -1,6 +1,6 @@
 [package]
 name = "app_killer"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 description = "A terminal application browser for native packages, AppImages, Snaps and Flatpaks"
 authors = ["kaiju_killer"]
