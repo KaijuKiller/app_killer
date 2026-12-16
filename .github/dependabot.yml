@@ -4,8 +4,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # Cargo: security updates only. Routine version bumps are done by hand,
+  # because each one also needs THIRD-PARTY-LICENSES.md regenerated
+  # (packaging/gen-third-party.py), which CI checks.
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
