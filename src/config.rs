@@ -32,6 +32,8 @@ pub struct Config {
     pub github_enabled: bool,
     /// Repositories installed from GitHub releases.
     pub github_repos: Vec<TrackedRepo>,
+    /// Draw the big icon on app pages as a real image when the terminal supports it.
+    pub sharp_icons: bool,
 }
 
 impl Default for Config {
@@ -44,6 +46,7 @@ impl Default for Config {
             side_menu: true,
             github_enabled: false,
             github_repos: Vec::new(),
+            sharp_icons: true,
         }
     }
 }

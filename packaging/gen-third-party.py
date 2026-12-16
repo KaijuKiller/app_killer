@@ -11,12 +11,29 @@ LICENSE_RE = re.compile(r"^(licen[cs]e|copying|notice|unlicense|copyright)", re.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def built(target):
+    """(name, version) of every crate cargo actually builds into the binary for `target`.
+
+    `cargo metadata` alone over-reports: an optional dependency that is only named by a
+    weak feature (`dep?/feature`) shows up in its resolve graph even when it's never built.
+    """
+    out = subprocess.check_output(
+        ["cargo", "tree", "--locked", "-e", "normal", "--target", target,
+         "--prefix", "none", "-f", "{p}"], cwd=ROOT, text=True)
+    found = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1].startswith("v"):
+            found.add((parts[0], parts[1][1:]))
+    return found
+
+
 def packages():
     found = {}
     for t in TARGETS:
         m = json.loads(subprocess.check_output(
             ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", t], cwd=ROOT))
-        # Only follow normal (non-dev, non-build) dependency edges from the root.
+        real = built(t)
         nodes = {n["id"]: n for n in m["resolve"]["nodes"]}
         pk = {p["id"]: p for p in m["packages"]}
         stack, seen = [m["resolve"]["root"]], set()
@@ -30,7 +47,7 @@ def packages():
                     stack.append(d["pkg"])
         for i in seen:
             p = pk[i]
-            if p["name"] != "app_killer":
+            if p["name"] != "app_killer" and (p["name"], p["version"]) in real:
                 found[(p["name"], p["version"])] = p
     return [found[k] for k in sorted(found)]
 

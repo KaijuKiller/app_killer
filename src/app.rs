@@ -3,7 +3,8 @@
 use crate::config::{Config, TrackedRepo};
 use crate::flathub::{self, HubDetail, Sort, CATEGORIES};
 use crate::github::{self, Pick, Release};
-use crate::icons::{load_pixels, IconIndex};
+use crate::graphics;
+use crate::icons::{load_pixels, load_rgba, IconIndex};
 use crate::jobs::{Jobs, Status};
 use crate::model::{AppEntry, Kind, Pixels};
 use crate::scan;
@@ -11,6 +12,8 @@ use crate::system::{self, UninstallPlan};
 use crate::updates::{self, CheckResult, Update, UpdatePlan};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
+use ratatui_image::picker::Picker;
+use ratatui_image::protocol::StatefulProtocol;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -84,7 +87,7 @@ pub enum Bg {
     HubList(u64, Result<Vec<AppEntry>, String>),
     HubIcon(u64, String, Pixels),
     HubDetail(String, Result<HubDetail, String>),
-    BigIcon(String, Pixels),
+    BigIcon(String, Pixels, Option<image::RgbaImage>),
     GhReleases(u64, String, Result<Vec<Release>, String>),
 }
 
@@ -190,6 +193,7 @@ pub enum OptItem {
     Theme,
     AutoUpdate,
     SideMenu,
+    SharpIcons,
     GitHub,
     /// A tracked repository (index into `cfg.github_repos`).
     Repo(usize),
@@ -232,6 +236,8 @@ impl UpdatesState {
 pub struct DetailState {
     pub entry: AppEntry,
     pub big: Option<Pixels>,
+    /// The big icon as a real image, for terminals with an image protocol.
+    pub sharp: Option<StatefulProtocol>,
     pub desc: String,
     pub man: Option<String>,
     pub scroll: u16,
@@ -246,6 +252,7 @@ pub struct HubDetailState {
     pub btn: usize,
     pub scroll: u16,
     pub big: Option<Pixels>,
+    pub sharp: Option<StatefulProtocol>,
 }
 
 pub struct HubState {
@@ -282,6 +289,12 @@ pub struct OptionsState {
 
 pub struct App {
     pub cfg: Config,
+    /// The terminal's image protocol, when it has one (see graphics.rs).
+    pub gfx: Option<Picker>,
+    /// Where an image was drawn in the last frame, so the screen can be cleared when it goes.
+    pub gfx_rect: Option<Rect>,
+    /// Whether the terminal was asked about images at startup (only when sharp icons are on).
+    pub gfx_checked: bool,
     pub apps: Vec<AppEntry>,
     pub scanning: bool,
     pub filter: String,
@@ -397,6 +410,9 @@ impl App {
         let (tx, rx) = channel();
         App {
             cfg: Config::load(),
+            gfx: None,
+            gfx_rect: None,
+            gfx_checked: false,
             apps: Vec::new(),
             scanning: false,
             filter: String::new(),
@@ -600,12 +616,17 @@ impl App {
             .icon_path
             .as_ref()
             .and_then(|p| load_pixels(p, BIG_ICON, BIG_ICON));
+        let sharp = self.sharp_picker().and_then(|pk| {
+            let img = load_rgba(entry.icon_path.as_ref()?, graphics::SVG_PX)?;
+            Some(graphics::protocol(pk, img, theme_bg()))
+        });
         let desc = system::local_description(&entry);
         let man = system::man_page(&entry);
         let perms = (entry.kind == Kind::Flatpak).then(|| system::read_perms(&entry));
         self.detail = Some(DetailState {
             entry,
             big,
+            sharp,
             desc,
             man,
             scroll: 0,
@@ -727,8 +748,8 @@ impl App {
         let id2 = entry.id.clone();
         if let Some(u) = icon_url {
             std::thread::spawn(move || {
-                if let Some(px) = flathub::fetch_icon(&u, BIG_ICON, BIG_ICON) {
-                    let _ = tx2.send(Bg::BigIcon(id2, px));
+                if let Some((px, img)) = flathub::fetch_big_icon(&u, BIG_ICON, BIG_ICON) {
+                    let _ = tx2.send(Bg::BigIcon(id2, px, Some(img)));
                 }
             });
         }
@@ -738,6 +759,7 @@ impl App {
             btn: 0,
             scroll: 0,
             big: None,
+            sharp: None,
         });
         self.go(Screen::HubDetail);
     }
@@ -763,6 +785,7 @@ impl App {
             OptItem::Theme,
             OptItem::AutoUpdate,
             OptItem::SideMenu,
+            OptItem::SharpIcons,
             OptItem::GitHub,
         ];
         if self.cfg.github_enabled {
@@ -868,9 +891,14 @@ impl App {
                         d.info = Some(res);
                     }
                 }
-                Bg::BigIcon(id, px) => {
+                Bg::BigIcon(id, px, img) => {
+                    let sharp = img.and_then(|img| {
+                        let pk = self.sharp_picker()?;
+                        Some(graphics::protocol(pk, img, theme_bg()))
+                    });
                     if let Some(d) = self.hub_detail.as_mut().filter(|d| d.entry.id == id) {
                         d.big = Some(px);
+                        d.sharp = sharp;
                     }
                 }
                 Bg::GhReleases(req, repo, res) => self.gh_releases(req, repo, res),
@@ -1788,6 +1816,15 @@ impl App {
                 self.cfg.side_menu = !self.cfg.side_menu;
                 self.cfg.save();
             }
+            OptItem::SharpIcons => {
+                self.cfg.sharp_icons = !self.cfg.sharp_icons;
+                self.cfg.save();
+                if self.cfg.sharp_icons && !self.gfx_checked {
+                    self.toast(
+                        "Sharp icons: restart app_killer to check this terminal for image support",
+                    );
+                }
+            }
             OptItem::GitHub => {
                 self.cfg.github_enabled = !self.cfg.github_enabled;
                 self.cfg.save();
@@ -2407,6 +2444,20 @@ impl App {
             _ => {}
         }
     }
+}
+
+impl App {
+    /// The image protocol to use for sharp icons, if the terminal has one and they're on.
+    pub fn sharp_picker(&self) -> Option<&Picker> {
+        self.gfx
+            .as_ref()
+            .filter(|_| self.cfg.sharp_icons && crate::theme::th().name != "no-color")
+    }
+}
+
+/// The theme's background as RGB, when it is one (Sixel images are blended onto it).
+fn theme_bg() -> Option<(u8, u8, u8)> {
+    graphics::color_rgb(crate::theme::th().bg)
 }
 
 #[cfg(test)]

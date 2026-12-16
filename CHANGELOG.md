@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Sharp icons** on app pages (local and Flathub) in terminals that can show
+  images: kitty, Ghostty, WezTerm, foot, iTerm2, Konsole, xterm with Sixel and
+  others.
+  - **Detection:** app_killer asks the terminal at startup which image protocol
+    it speaks (kitty graphics, Sixel or iTerm2). Other terminals keep the
+    pixel-art icons.
+  - **Turning it off:** Options → Sharp icons, or `APP_KILLER_GRAPHICS=off`.
+    `APP_KILLER_GRAPHICS=kitty`, `sixel` or `iterm2` forces a protocol.
+
+### Changed
+- ratatui 0.30 and crossterm 0.29. This also moves `lru` to 0.18, which fixes
+  GHSA-rhfx-m35p-ff5j (low severity).
+
 ## [0.6.0] - 2026-12-12
 
 ### Added

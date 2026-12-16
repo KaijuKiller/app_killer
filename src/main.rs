@@ -5,6 +5,7 @@ mod app;
 mod config;
 mod flathub;
 mod github;
+mod graphics;
 mod icons;
 mod jobs;
 mod model;
@@ -25,6 +26,7 @@ use crossterm::terminal::{
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
+use ratatui_image::picker::ProtocolType;
 use std::io::{self, BufRead, Stdout, Write};
 use std::process::Command;
 use std::time::Duration;
@@ -107,7 +109,18 @@ fn run_suspended(s: Suspend) -> bool {
 fn run(term: &mut Term, app: &mut App) -> io::Result<()> {
     loop {
         app.tick();
+        let had_image = app.gfx_rect.take();
         term.draw(|f| ui::draw(f, app))?;
+        // Sixel and iTerm2 images stay on screen until something paints over them, which
+        // ratatui's diffing doesn't always do. Kitty-style images are tied to their cells.
+        let sticky = app
+            .gfx
+            .as_ref()
+            .is_some_and(|p| p.protocol_type() != ProtocolType::Kitty);
+        if sticky && had_image.is_some() && had_image != app.gfx_rect {
+            term.clear()?;
+            term.draw(|f| ui::draw(f, app))?;
+        }
         if event::poll(Duration::from_millis(100))? {
             match event::read()? {
                 Event::Key(k) if k.kind == KeyEventKind::Press => app.on_key(k),
@@ -141,9 +154,14 @@ fn main() -> io::Result<()> {
     let theme_errors = config::Config::dir()
         .map(|d| theme::load(&d.join("themes")))
         .unwrap_or_default();
+    let mut app = App::new();
+    // Ask the terminal about image support before anything reads input.
+    if app.cfg.sharp_icons {
+        app.gfx = graphics::detect();
+        app.gfx_checked = true;
+    }
     enter()?;
     let mut term = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    let mut app = App::new();
     if !theme_errors.is_empty() {
         app.message("Theme files", theme_errors.join("\n"));
     }

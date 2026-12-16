@@ -16,6 +16,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use ratatui::Frame;
+use ratatui_image::protocol::StatefulProtocol;
+use ratatui_image::{FilterType, Resize, StatefulImage};
 use unicode_width::UnicodeWidthStr;
 
 const BOLD: Modifier = Modifier::BOLD;
@@ -974,11 +976,12 @@ fn app_page(
     f: &mut Frame,
     body: Rect,
     icon: Vec<Line<'static>>,
+    sharp: Option<&mut StatefulProtocol>,
     head: Vec<Line<'static>>,
     buttons: &[(String, Style, u16, Hit)],
     focus: usize,
     hits: &mut Hits,
-) -> Rect {
+) -> (Rect, Option<Rect>) {
     let t = th();
     let w = body.width.min(120).saturating_sub(4);
     let px = body.x + (body.width - w) / 2;
@@ -986,10 +989,14 @@ fn app_page(
     let block = panel("", t.border);
     let inner = block.inner(pr);
     f.render_widget(block, pr);
-    f.render_widget(
-        Paragraph::new(icon),
-        Rect::new(inner.x + 2, inner.y + 1, 16, 8.min(inner.height)),
-    );
+    let icon_r = Rect::new(inner.x + 2, inner.y + 1, 16, 8.min(inner.height));
+    let drawn = match sharp {
+        Some(p) => draw_sharp(f, icon_r, p),
+        None => {
+            f.render_widget(Paragraph::new(icon), icon_r);
+            None
+        }
+    };
     f.render_widget(
         Paragraph::new(head).wrap(Wrap { trim: false }),
         Rect::new(
@@ -1018,12 +1025,31 @@ fn app_page(
             x += bw + 2;
         }
     }
-    Rect::new(
+    let text_r = Rect::new(
         inner.x + 1,
         by + 4,
         inner.width.saturating_sub(2),
         inner.bottom().saturating_sub(by + 4),
-    )
+    );
+    (text_r, drawn)
+}
+
+/// Draw an icon as a real image, centred in `r`. Returns where it went.
+fn draw_sharp(f: &mut Frame, r: Rect, p: &mut StatefulProtocol) -> Option<Rect> {
+    if r.width == 0 || r.height == 0 {
+        return None;
+    }
+    let resize = Resize::Scale(Some(FilterType::CatmullRom));
+    let sz = p.size_for(resize.clone(), r.as_size());
+    let (w, h) = (sz.width.min(r.width), sz.height.min(r.height));
+    let at = Rect::new(r.x + (r.width - w) / 2, r.y + (r.height - h) / 2, w, h);
+    f.render_stateful_widget(StatefulImage::default().resize(resize), at, p);
+    Some(at)
+}
+
+/// Sharp icons are drawn only with no dialog on top (Sixel images don't mix with text).
+fn sharp_ok(app: &App) -> bool {
+    app.cfg.sharp_icons && matches!(app.modal, Modal::None) && th().name != "no-color"
 }
 
 fn scroll_text(f: &mut Frame, r: Rect, lines: Vec<Line<'static>>, scroll: &mut u16) {
@@ -1039,6 +1065,11 @@ fn scroll_text(f: &mut Frame, r: Rect, lines: Vec<Line<'static>>, scroll: &mut u
 fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let t = th();
     let (top, body, status, hints) = frame_rows(area);
+    let mut sharp = if sharp_ok(app) {
+        app.detail.as_mut().and_then(|d| d.sharp.take())
+    } else {
+        None
+    };
     let Some(d) = app.detail.as_ref() else { return };
     let e = &d.entry;
     top_bar(
@@ -1051,6 +1082,7 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         hits,
     );
     let icon = match &d.big {
+        _ if sharp.is_some() => Vec::new(),
         Some(px) => pixels_to_lines(px),
         None => placeholder(&e.name, t.bg)
             .into_iter()
@@ -1112,7 +1144,7 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             Hit::BtnUninstall,
         ),
     ];
-    let text_r = app_page(f, body, icon, head, &buttons, d.btn, hits);
+    let (text_r, drawn) = app_page(f, body, icon, sharp.as_mut(), head, &buttons, d.btn, hits);
 
     let w = text_r.width;
     let mut text = vec![section_line("Description", w)];
@@ -1153,7 +1185,11 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     scroll_text(f, text_r, text, &mut scroll);
     if let Some(d) = app.detail.as_mut() {
         d.scroll = scroll;
+        if sharp.is_some() {
+            d.sharp = sharp;
+        }
     }
+    app.gfx_rect = drawn;
     status_row(
         f,
         status,
@@ -1188,6 +1224,11 @@ fn draw_hub_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let t = th();
     let (top, body, status, hints) = frame_rows(area);
     let hub_buttons = app.hub_buttons();
+    let mut sharp = if sharp_ok(app) {
+        app.hub_detail.as_mut().and_then(|d| d.sharp.take())
+    } else {
+        None
+    };
     let Some(d) = app.hub_detail.as_ref() else {
         return;
     };
@@ -1203,6 +1244,7 @@ fn draw_hub_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         hits,
     );
     let icon = match (&d.big, &e.icon) {
+        _ if sharp.is_some() => Vec::new(),
         (Some(px), _) => pixels_to_lines(px),
         (None, _) => placeholder(&e.name, t.bg),
     };
@@ -1247,10 +1289,11 @@ fn draw_hub_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             _ => ("▣  Screenshots".into(), outline_style(t.fg), 19, *b),
         })
         .collect();
-    let text_r = app_page(
+    let (text_r, drawn) = app_page(
         f,
         body,
         icon,
+        sharp.as_mut(),
         head,
         &buttons,
         d.btn.min(buttons.len().saturating_sub(1)),
@@ -1314,7 +1357,11 @@ fn draw_hub_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     scroll_text(f, text_r, text, &mut scroll);
     if let Some(d) = app.hub_detail.as_mut() {
         d.scroll = scroll;
+        if sharp.is_some() {
+            d.sharp = sharp;
+        }
     }
+    app.gfx_rect = drawn;
     status_row(
         f,
         status,
@@ -2126,6 +2173,22 @@ fn draw_options(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             checkbox(app.cfg.side_menu),
             Span::styled("Side menu ", st(t.white)),
             Span::styled("(F3)", st(t.dim)),
+        ]),
+    );
+    let gfx_note = match (&app.gfx, app.gfx_checked) {
+        (Some(p), _) => format!("(using {})", crate::graphics::name(p)),
+        (None, true) => "(this terminal can't show images)".to_string(),
+        (None, false) => "(checked when app_killer starts)".to_string(),
+    };
+    put(
+        f,
+        hits,
+        &mut y,
+        idx_of(OptItem::SharpIcons),
+        Line::from(vec![
+            checkbox(app.cfg.sharp_icons),
+            Span::styled("Sharp icons on app pages ", st(t.white)),
+            Span::styled(gfx_note, st(t.dim)),
         ]),
     );
     y += 1;

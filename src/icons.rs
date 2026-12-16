@@ -105,13 +105,18 @@ fn score(p: &Path) -> i64 {
 
 /// Load an icon into an aspect-fitted `w`x`h` RGBA grid.
 pub fn load_pixels(path: &Path, w: u32, h: u32) -> Option<Pixels> {
+    from_image(&load_rgba(path, 96)?, w, h)
+}
+
+/// Load an icon file as an RGBA image. SVGs are rendered at `svg_px` square.
+pub fn load_rgba(path: &Path, svg_px: u32) -> Option<image::RgbaImage> {
     let ext = path.extension()?.to_string_lossy().to_lowercase();
-    let img: image::RgbaImage = if ext == "svg" || ext == "svgz" {
+    if ext == "svg" || ext == "svgz" {
         let data = std::fs::read(path).ok()?;
         let opt = resvg::usvg::Options::default();
         let tree = resvg::usvg::Tree::from_data(&data, &opt).ok()?;
         let size = tree.size();
-        let r = 96u32;
+        let r = svg_px;
         let mut pm = resvg::tiny_skia::Pixmap::new(r, r)?;
         let sc = (r as f32 / size.width()).min(r as f32 / size.height());
         resvg::render(
@@ -128,11 +133,10 @@ pub fn load_pixels(path: &Path, w: u32, h: u32) -> Option<Pixels> {
                 }
             }
         }
-        image::RgbaImage::from_raw(r, r, buf)?
+        image::RgbaImage::from_raw(r, r, buf)
     } else {
-        image::open(path).ok()?.to_rgba8()
-    };
-    from_image(&img, w, h)
+        Some(image::open(path).ok()?.to_rgba8())
+    }
 }
 
 pub fn load_pixels_from_bytes(bytes: &[u8], w: u32, h: u32) -> Option<Pixels> {

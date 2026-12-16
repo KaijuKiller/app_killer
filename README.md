@@ -28,6 +28,13 @@ layout and theme-file format.
   one), a Flatpak's sandbox permissions, the man page if one exists, and three
   buttons: a red **▶ LAUNCH**, an outlined **✕** close, and an outlined
   **✖ Uninstall**.
+  - **Sharp icons:** in terminals that can show images (kitty, Ghostty, WezTerm,
+    foot, iTerm2, Konsole, xterm with Sixel turned on and others), the big icon
+    on an app page is drawn as a real image. Other terminals show the pixel-art
+    icon. app_killer asks the terminal what it supports when it starts. Turn this
+    off in Options, or set `APP_KILLER_GRAPHICS=off`. `kitty`, `sixel` or
+    `iterm2` forces a protocol when detection gets it wrong (in tmux, for
+    example, which also needs `set -g allow-passthrough on`).
   - **Terminal apps** (such as play_killer and chat_killer) run right in
     app_killer's terminal, which comes back when they exit. Graphical apps start
     in the background.
@@ -63,7 +70,7 @@ layout and theme-file format.
   - **Older terminals:** without 24-bit colour, hand-picked 256-colour versions
     are used. Set `APP_KILLER_COLORS=256` or `=truecolor` to override this.
 - **Options** (`o`, or `p` on an app page): theme, side menu, startup update
-  check, Flathub, GitHub and your tracked repositories, and a Flatpak's network,
+  check, sharp icons, Flathub, GitHub and your tracked repositories, and a Flatpak's network,
   host filesystem, home folder and Downloads access. Permission changes are saved
   with `flatpak override --user`.
 - **Flathub** (optional, **off by default**). Once enabled, **⬇ Flathub** appears
