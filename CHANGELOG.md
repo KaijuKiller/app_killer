@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **Sharp icons in the grid:** the app grid and the Flathub grid now draw icons
+  as real images too, not only app pages. Icons load in the background, so the
+  grid never waits; each tile shows its pixel-art icon until the image is
+  ready.
+- The Options row is now just **Sharp icons**.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added

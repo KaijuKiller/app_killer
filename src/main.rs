@@ -109,7 +109,7 @@ fn run_suspended(s: Suspend) -> bool {
 fn run(term: &mut Term, app: &mut App) -> io::Result<()> {
     loop {
         app.tick();
-        let had_image = app.gfx_rect.take();
+        let had_images = std::mem::take(&mut app.gfx_rects);
         term.draw(|f| ui::draw(f, app))?;
         // Sixel and iTerm2 images stay on screen until something paints over them, which
         // ratatui's diffing doesn't always do. Kitty-style images are tied to their cells.
@@ -117,10 +117,12 @@ fn run(term: &mut Term, app: &mut App) -> io::Result<()> {
             .gfx
             .as_ref()
             .is_some_and(|p| p.protocol_type() != ProtocolType::Kitty);
-        if sticky && had_image.is_some() && had_image != app.gfx_rect {
+        if sticky && !had_images.is_empty() && had_images != app.gfx_rects {
+            app.gfx_rects.clear();
             term.clear()?;
             term.draw(|f| ui::draw(f, app))?;
         }
+        app.load_images();
         if event::poll(Duration::from_millis(100))? {
             match event::read()? {
                 Event::Key(k) if k.kind == KeyEventKind::Press => app.on_key(k),
@@ -134,6 +136,8 @@ fn run(term: &mut Term, app: &mut App) -> io::Result<()> {
             let rescan = run_suspended(s);
             enter()?;
             term.clear()?;
+            // Another program had the screen: send images again.
+            app.images.resend();
             if rescan {
                 app.after_external_change();
             }

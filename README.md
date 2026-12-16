@@ -29,9 +29,9 @@ layout and theme-file format.
   buttons: a red **▶ LAUNCH**, an outlined **✕** close, and an outlined
   **✖ Uninstall**.
   - **Sharp icons:** in terminals that can show images (kitty, Ghostty, WezTerm,
-    foot, iTerm2, Konsole, xterm with Sixel turned on and others), the big icon
-    on an app page is drawn as a real image. Other terminals show the pixel-art
-    icon. app_killer asks the terminal what it supports when it starts. Turn this
+    foot, iTerm2, Konsole, xterm with Sixel turned on and others), icons in the
+    grid, on Flathub and on app pages are drawn as real images. Other terminals
+    show the pixel-art icons. app_killer asks the terminal what it supports when it starts. Turn this
     off in Options, or set `APP_KILLER_GRAPHICS=off`. `kitty`, `sixel` or
     `iterm2` forces a protocol when detection gets it wrong (in tmux, for
     example, which also needs `set -g allow-passthrough on`).

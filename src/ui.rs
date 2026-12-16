@@ -2,10 +2,12 @@
 //! All drawing code, in the "entropy" style shared with play_killer and chat_killer: one dark
 //! top bar, a side menu, square tiles, section bars, a status row and a key-hint line.
 //! Every clickable region is recorded in `app.hits`.
+use crate::app::icon_source;
 use crate::app::{
     App, Confirmed, GhForm, GhStatus, Hit, InstallSource, Modal, OptItem, Screen, CATS,
 };
 use crate::flathub::{Sort, CATEGORIES};
+use crate::graphics::{color_rgb, Images, Want, PAGE_PX, TILE_PX};
 use crate::icons::pixels_to_lines;
 use crate::jobs::Status;
 use crate::model::{AppEntry, Kind};
@@ -16,9 +18,25 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 use ratatui::Frame;
+use ratatui_image::picker::Picker;
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{FilterType, Resize, StatefulImage};
 use unicode_width::UnicodeWidthStr;
+
+/// The sharp-icon drawer for this frame, when sharp icons are in use.
+macro_rules! sharp {
+    ($app:expr) => {
+        if sharp_ok($app) {
+            $app.gfx.as_ref().map(|picker| Sharp {
+                picker,
+                images: &mut $app.images,
+                rects: &mut $app.gfx_rects,
+            })
+        } else {
+            None
+        }
+    };
+}
 
 const BOLD: Modifier = Modifier::BOLD;
 const TILE_MIN_W: u16 = 28;
@@ -590,7 +608,7 @@ fn wrap2(s: &str, w: usize) -> (String, String) {
     (a, trunc(&rest, w))
 }
 
-fn draw_tile(f: &mut Frame, r: Rect, e: &AppEntry, selected: bool) {
+fn draw_tile(f: &mut Frame, r: Rect, e: &AppEntry, selected: bool, sharp: &mut Option<Sharp>) {
     let t = th();
     let bg = if selected { t.select_bg } else { t.bg };
     let block = Block::bordered()
@@ -610,11 +628,19 @@ fn draw_tile(f: &mut Frame, r: Rect, e: &AppEntry, selected: bool) {
     if inner.width < 12 || inner.height < 4 {
         return;
     }
-    let icon = match &e.icon {
-        Some(px) => pixels_to_lines(px),
-        None => placeholder(&e.name, bg),
-    };
-    f.render_widget(Paragraph::new(icon), Rect::new(inner.x + 1, inner.y, 8, 4));
+    let icon_r = Rect::new(inner.x + 1, inner.y, 8, 4);
+    // Apps without a usable icon keep their initials tile.
+    let sharp_drawn = e.icon.is_some()
+        && sharp
+            .as_mut()
+            .is_some_and(|sh| sh.draw(f, icon_r, e, TILE_PX, bg));
+    if !sharp_drawn {
+        let icon = match &e.icon {
+            Some(px) => pixels_to_lines(px),
+            None => placeholder(&e.name, bg),
+        };
+        f.render_widget(Paragraph::new(icon), icon_r);
+    }
     let tw = inner.width.saturating_sub(11) as usize;
     let (a, b) = wrap2(&e.summary, tw);
     let lines = vec![
@@ -640,6 +666,7 @@ fn draw_grid(
     hits: &mut Hits,
     mk: fn(usize) -> Hit,
     focused: bool,
+    mut sharp: Option<Sharp>,
 ) -> usize {
     let t = th();
     let usable = area.width.saturating_sub(1);
@@ -672,7 +699,7 @@ fn draw_grid(
             tile_w.saturating_sub(1),
             TILE_H,
         );
-        draw_tile(f, r, e, focused && i == sel);
+        draw_tile(f, r, e, focused && i == sel, &mut sharp);
         hits.push((r, mk(i)));
     }
     if total_rows > vis_rows {
@@ -900,6 +927,7 @@ fn draw_main(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         );
     }
     app.sel = app.sel.min(items.len().saturating_sub(1));
+    let sh = sharp!(app);
     app.cols = draw_grid(
         f,
         grid,
@@ -909,6 +937,7 @@ fn draw_main(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         hits,
         Hit::Card,
         app.top_focus.is_none(),
+        sh,
     );
 
     status_row(
@@ -976,12 +1005,11 @@ fn app_page(
     f: &mut Frame,
     body: Rect,
     icon: Vec<Line<'static>>,
-    sharp: Option<&mut StatefulProtocol>,
     head: Vec<Line<'static>>,
     buttons: &[(String, Style, u16, Hit)],
     focus: usize,
     hits: &mut Hits,
-) -> (Rect, Option<Rect>) {
+) -> (Rect, Rect) {
     let t = th();
     let w = body.width.min(120).saturating_sub(4);
     let px = body.x + (body.width - w) / 2;
@@ -990,13 +1018,7 @@ fn app_page(
     let inner = block.inner(pr);
     f.render_widget(block, pr);
     let icon_r = Rect::new(inner.x + 2, inner.y + 1, 16, 8.min(inner.height));
-    let drawn = match sharp {
-        Some(p) => draw_sharp(f, icon_r, p),
-        None => {
-            f.render_widget(Paragraph::new(icon), icon_r);
-            None
-        }
-    };
+    f.render_widget(Paragraph::new(icon), icon_r);
     f.render_widget(
         Paragraph::new(head).wrap(Wrap { trim: false }),
         Rect::new(
@@ -1031,7 +1053,7 @@ fn app_page(
         inner.width.saturating_sub(2),
         inner.bottom().saturating_sub(by + 4),
     );
-    (text_r, drawn)
+    (text_r, icon_r)
 }
 
 /// Draw an icon as a real image, centred in `r`. Returns where it went.
@@ -1049,7 +1071,59 @@ fn draw_sharp(f: &mut Frame, r: Rect, p: &mut StatefulProtocol) -> Option<Rect> 
 
 /// Sharp icons are drawn only with no dialog on top (Sixel images don't mix with text).
 fn sharp_ok(app: &App) -> bool {
-    app.cfg.sharp_icons && matches!(app.modal, Modal::None) && th().name != "no-color"
+    app.gfx.is_some()
+        && app.cfg.sharp_icons
+        && matches!(app.modal, Modal::None)
+        && th().name != "no-color"
+}
+
+/// What drawing sharp icons needs: the terminal's image protocol, the image cache, and the
+/// list of where images went this frame.
+struct Sharp<'a> {
+    picker: &'a Picker,
+    images: &'a mut Images,
+    rects: &'a mut Vec<Rect>,
+}
+
+impl Sharp<'_> {
+    /// Draw an app's icon as an image in `r`, on background `bg`. Returns false when there's
+    /// no image (yet), and the caller draws pixel art instead.
+    fn draw(&mut self, f: &mut Frame, r: Rect, e: &AppEntry, px: u32, bg: Color) -> bool {
+        let Some(src) = icon_source(e) else {
+            return false;
+        };
+        let want = Want { src, px };
+        let Some(p) = self.images.get(self.picker, want, color_rgb(bg)) else {
+            return false;
+        };
+        if let Some(at) = draw_sharp(f, r, p) {
+            self.rects.push(at);
+        }
+        true
+    }
+}
+
+/// Draw the big icon of an app page as an image, if it's ready. Returns whether it was.
+fn page_icon(f: &mut Frame, app: &mut App, r: Rect, e: &AppEntry, bg: Color) -> bool {
+    match sharp!(app) {
+        Some(mut sh) => sh.draw(f, r, e, PAGE_PX, bg),
+        None => false,
+    }
+}
+
+/// Whether an app page's icon can be drawn as an image right now (and start loading it
+/// if not).
+fn page_icon_ready(app: &mut App, e: &AppEntry) -> bool {
+    let Some(src) = icon_source(e) else {
+        return false;
+    };
+    match sharp!(app) {
+        Some(sh) => sh
+            .images
+            .get(sh.picker, Want { src, px: PAGE_PX }, color_rgb(th().bg))
+            .is_some(),
+        None => false,
+    }
 }
 
 fn scroll_text(f: &mut Frame, r: Rect, lines: Vec<Line<'static>>, scroll: &mut u16) {
@@ -1065,11 +1139,10 @@ fn scroll_text(f: &mut Frame, r: Rect, lines: Vec<Line<'static>>, scroll: &mut u
 fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let t = th();
     let (top, body, status, hints) = frame_rows(area);
-    let mut sharp = if sharp_ok(app) {
-        app.detail.as_mut().and_then(|d| d.sharp.take())
-    } else {
-        None
+    let Some(entry) = app.detail.as_ref().map(|d| d.entry.clone()) else {
+        return;
     };
+    let sharp = page_icon_ready(app, &entry);
     let Some(d) = app.detail.as_ref() else { return };
     let e = &d.entry;
     top_bar(
@@ -1082,7 +1155,7 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         hits,
     );
     let icon = match &d.big {
-        _ if sharp.is_some() => Vec::new(),
+        _ if sharp => Vec::new(),
         Some(px) => pixels_to_lines(px),
         None => placeholder(&e.name, t.bg)
             .into_iter()
@@ -1144,7 +1217,7 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             Hit::BtnUninstall,
         ),
     ];
-    let (text_r, drawn) = app_page(f, body, icon, sharp.as_mut(), head, &buttons, d.btn, hits);
+    let (text_r, icon_r) = app_page(f, body, icon, head, &buttons, d.btn, hits);
 
     let w = text_r.width;
     let mut text = vec![section_line("Description", w)];
@@ -1185,11 +1258,10 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     scroll_text(f, text_r, text, &mut scroll);
     if let Some(d) = app.detail.as_mut() {
         d.scroll = scroll;
-        if sharp.is_some() {
-            d.sharp = sharp;
-        }
     }
-    app.gfx_rect = drawn;
+    if sharp {
+        page_icon(f, app, icon_r, &entry, t.bg);
+    }
     status_row(
         f,
         status,
@@ -1224,11 +1296,10 @@ fn draw_hub_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let t = th();
     let (top, body, status, hints) = frame_rows(area);
     let hub_buttons = app.hub_buttons();
-    let mut sharp = if sharp_ok(app) {
-        app.hub_detail.as_mut().and_then(|d| d.sharp.take())
-    } else {
-        None
+    let Some(entry) = app.hub_detail.as_ref().map(|d| d.entry.clone()) else {
+        return;
     };
+    let sharp = page_icon_ready(app, &entry);
     let Some(d) = app.hub_detail.as_ref() else {
         return;
     };
@@ -1244,7 +1315,7 @@ fn draw_hub_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         hits,
     );
     let icon = match (&d.big, &e.icon) {
-        _ if sharp.is_some() => Vec::new(),
+        _ if sharp => Vec::new(),
         (Some(px), _) => pixels_to_lines(px),
         (None, _) => placeholder(&e.name, t.bg),
     };
@@ -1289,11 +1360,10 @@ fn draw_hub_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             _ => ("▣  Screenshots".into(), outline_style(t.fg), 19, *b),
         })
         .collect();
-    let (text_r, drawn) = app_page(
+    let (text_r, icon_r) = app_page(
         f,
         body,
         icon,
-        sharp.as_mut(),
         head,
         &buttons,
         d.btn.min(buttons.len().saturating_sub(1)),
@@ -1357,11 +1427,10 @@ fn draw_hub_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     scroll_text(f, text_r, text, &mut scroll);
     if let Some(d) = app.hub_detail.as_mut() {
         d.scroll = scroll;
-        if sharp.is_some() {
-            d.sharp = sharp;
-        }
     }
-    app.gfx_rect = drawn;
+    if sharp {
+        page_icon(f, app, icon_r, &entry, t.bg);
+    }
     status_row(
         f,
         status,
@@ -1595,6 +1664,7 @@ fn draw_flathub(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     }
     let items: Vec<&AppEntry> = app.hub.items.iter().collect();
     app.hub.sel = app.hub.sel.min(items.len().saturating_sub(1));
+    let sh = sharp!(app);
     app.hub.cols = draw_grid(
         f,
         grid,
@@ -1604,6 +1674,7 @@ fn draw_flathub(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         hits,
         Hit::HubCard,
         !app.hub.nav_focus,
+        sh,
     );
     status_row(
         f,
@@ -2187,7 +2258,7 @@ fn draw_options(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
         idx_of(OptItem::SharpIcons),
         Line::from(vec![
             checkbox(app.cfg.sharp_icons),
-            Span::styled("Sharp icons on app pages ", st(t.white)),
+            Span::styled("Sharp icons ", st(t.white)),
             Span::styled(gfx_note, st(t.dim)),
         ]),
     );

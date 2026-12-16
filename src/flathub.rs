@@ -299,14 +299,6 @@ pub fn fetch_icon(url: &str, w: u32, h: u32) -> Option<Pixels> {
     load_pixels_from_bytes(&bytes, w, h)
 }
 
-/// An app's icon both as pixel art and as the full image (for sharp icons).
-pub fn fetch_big_icon(url: &str, w: u32, h: u32) -> Option<(Pixels, image::RgbaImage)> {
-    let p = download_cached(url)?;
-    let bytes = std::fs::read(p).ok()?;
-    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
-    Some((load_pixels_from_bytes(&bytes, w, h)?, img))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

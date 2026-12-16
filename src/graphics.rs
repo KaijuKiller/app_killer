@@ -2,15 +2,128 @@
 //! Sharp icons in terminals with an image protocol (kitty, Ghostty, WezTerm, foot, iTerm2…).
 //!
 //! At startup app_killer asks the terminal which image protocol it speaks. When it has one,
-//! the big icon on an app's page is drawn as a real image; everywhere else, and in every
-//! other terminal, icons stay half-block pixel art.
+//! icons in the grid and on app pages are drawn as real images; in every other terminal
+//! they stay half-block pixel art.
 use image::{DynamicImage, Rgba, RgbaImage};
 use ratatui_image::picker::cap_parser::QueryStdioOptions;
 use ratatui_image::picker::{Capability, Picker, ProtocolType};
 use ratatui_image::protocol::StatefulProtocol;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-/// SVG icons are rendered at this size before being scaled to the terminal's cells.
-pub const SVG_PX: u32 = 256;
+/// Icon sizes in pixels: SVGs are rendered at this size, bigger raster icons are scaled
+/// down to it.
+pub const PAGE_PX: u32 = 256;
+pub const TILE_PX: u32 = 128;
+
+/// Where an icon comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Source {
+    File(PathBuf),
+    /// A Flathub icon, downloaded into the cache.
+    Url(String),
+}
+
+/// An icon to load, at a size.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Want {
+    pub src: Source,
+    pub px: u32,
+}
+
+/// An RGB background colour.
+type Rgb = (u8, u8, u8);
+
+enum Load {
+    Loading,
+    Ready(Arc<RgbaImage>),
+    Failed,
+}
+
+/// Icons loaded as full images, and what the terminal needs to draw them.
+///
+/// Images are loaded in a background thread (see `App::tick`): asking for one that isn't
+/// ready queues it and returns `None`, and the caller draws pixel art meanwhile.
+#[derive(Default)]
+pub struct Images {
+    loads: HashMap<Want, Load>,
+    /// Drawable images, per icon and per background colour (Sixel has no transparency, so
+    /// a selected tile needs its own copy).
+    protos: HashMap<(Want, Option<Rgb>), StatefulProtocol>,
+    /// Icons asked for that the loader hasn't picked up yet.
+    pub queued: Vec<Want>,
+}
+
+impl Images {
+    /// The drawable image for an icon, or `None` while it loads (or when it can't be).
+    pub fn get(
+        &mut self,
+        p: &Picker,
+        want: Want,
+        bg: Option<(u8, u8, u8)>,
+    ) -> Option<&mut StatefulProtocol> {
+        let img = match self.loads.get(&want) {
+            None => {
+                self.loads.insert(want.clone(), Load::Loading);
+                self.queued.push(want);
+                return None;
+            }
+            Some(Load::Loading | Load::Failed) => return None,
+            Some(Load::Ready(img)) => img.clone(),
+        };
+        let bg = (p.protocol_type() == ProtocolType::Sixel)
+            .then_some(bg)
+            .flatten();
+        let key = (want, bg);
+        if !self.protos.contains_key(&key) {
+            let proto = protocol(p, (*img).clone(), bg);
+            self.protos.insert(key.clone(), proto);
+        }
+        self.protos.get_mut(&key)
+    }
+
+    /// The loader's result for an icon.
+    pub fn loaded(&mut self, want: Want, img: Option<RgbaImage>) {
+        let l = match img {
+            Some(i) => Load::Ready(Arc::new(i)),
+            None => Load::Failed,
+        };
+        self.loads.insert(want, l);
+    }
+
+    /// Forget what was sent to the terminal (after another program had the screen), so
+    /// images are sent again. Loaded images are kept.
+    pub fn resend(&mut self) {
+        self.protos.clear();
+    }
+}
+
+/// Load an icon at `px` (runs in a background thread).
+pub fn load(want: &Want) -> Option<RgbaImage> {
+    let img = match &want.src {
+        Source::File(p) => crate::icons::load_rgba(p, want.px)?,
+        Source::Url(u) => {
+            let bytes = std::fs::read(crate::flathub::download_cached(u)?).ok()?;
+            image::load_from_memory(&bytes).ok()?.to_rgba8()
+        }
+    };
+    let (w, h) = img.dimensions();
+    if w <= want.px && h <= want.px {
+        return Some(img);
+    }
+    let sc = want.px as f32 / w.max(h) as f32;
+    let (nw, nh) = (
+        ((w as f32 * sc).round() as u32).max(1),
+        ((h as f32 * sc).round() as u32).max(1),
+    );
+    Some(image::imageops::resize(
+        &img,
+        nw,
+        nh,
+        image::imageops::FilterType::Lanczos3,
+    ))
+}
 
 /// What `APP_KILLER_GRAPHICS` asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -131,6 +244,30 @@ mod tests {
         assert_eq!(color_rgb(Color::Indexed(232)), Some((8, 8, 8)));
         assert_eq!(color_rgb(Color::Indexed(1)), None);
         assert_eq!(color_rgb(Color::Reset), None);
+    }
+
+    #[test]
+    fn images_load_once_then_draw() {
+        let p = Picker::halfblocks();
+        let mut im = Images::default();
+        let w = |n: &str| Want {
+            src: Source::File(n.into()),
+            px: TILE_PX,
+        };
+        // First ask queues a load; asking again doesn't queue it twice.
+        assert!(im.get(&p, w("a.png"), None).is_none());
+        assert!(im.get(&p, w("a.png"), None).is_none());
+        assert_eq!(im.queued, vec![w("a.png")]);
+        // A failed load stays pixel art and isn't retried.
+        im.loaded(w("a.png"), None);
+        assert!(im.get(&p, w("a.png"), None).is_none());
+        assert_eq!(im.queued.len(), 1);
+        // A loaded one is drawable; resend() keeps the image.
+        im.get(&p, w("b.png"), None);
+        im.loaded(w("b.png"), Some(RgbaImage::new(4, 4)));
+        assert!(im.get(&p, w("b.png"), None).is_some());
+        im.resend();
+        assert!(im.get(&p, w("b.png"), None).is_some());
     }
 
     #[test]

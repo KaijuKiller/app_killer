@@ -4,7 +4,7 @@ use crate::config::{Config, TrackedRepo};
 use crate::flathub::{self, HubDetail, Sort, CATEGORIES};
 use crate::github::{self, Pick, Release};
 use crate::graphics;
-use crate::icons::{load_pixels, load_rgba, IconIndex};
+use crate::icons::{load_pixels, IconIndex};
 use crate::jobs::{Jobs, Status};
 use crate::model::{AppEntry, Kind, Pixels};
 use crate::scan;
@@ -13,7 +13,6 @@ use crate::updates::{self, CheckResult, Update, UpdatePlan};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use ratatui_image::picker::Picker;
-use ratatui_image::protocol::StatefulProtocol;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -87,7 +86,9 @@ pub enum Bg {
     HubList(u64, Result<Vec<AppEntry>, String>),
     HubIcon(u64, String, Pixels),
     HubDetail(String, Result<HubDetail, String>),
-    BigIcon(String, Pixels, Option<image::RgbaImage>),
+    BigIcon(String, Pixels),
+    /// A full-size icon for sharp icons (see graphics.rs).
+    Image(graphics::Want, Option<image::RgbaImage>),
     GhReleases(u64, String, Result<Vec<Release>, String>),
 }
 
@@ -236,8 +237,6 @@ impl UpdatesState {
 pub struct DetailState {
     pub entry: AppEntry,
     pub big: Option<Pixels>,
-    /// The big icon as a real image, for terminals with an image protocol.
-    pub sharp: Option<StatefulProtocol>,
     pub desc: String,
     pub man: Option<String>,
     pub scroll: u16,
@@ -252,7 +251,6 @@ pub struct HubDetailState {
     pub btn: usize,
     pub scroll: u16,
     pub big: Option<Pixels>,
-    pub sharp: Option<StatefulProtocol>,
 }
 
 pub struct HubState {
@@ -291,8 +289,10 @@ pub struct App {
     pub cfg: Config,
     /// The terminal's image protocol, when it has one (see graphics.rs).
     pub gfx: Option<Picker>,
-    /// Where an image was drawn in the last frame, so the screen can be cleared when it goes.
-    pub gfx_rect: Option<Rect>,
+    /// Where images were drawn in the last frame, so the screen can be cleared when they move.
+    pub gfx_rects: Vec<Rect>,
+    /// Icons loaded as full images for sharp icons.
+    pub images: graphics::Images,
     /// Whether the terminal was asked about images at startup (only when sharp icons are on).
     pub gfx_checked: bool,
     pub apps: Vec<AppEntry>,
@@ -411,7 +411,8 @@ impl App {
         App {
             cfg: Config::load(),
             gfx: None,
-            gfx_rect: None,
+            gfx_rects: Vec::new(),
+            images: graphics::Images::default(),
             gfx_checked: false,
             apps: Vec::new(),
             scanning: false,
@@ -616,17 +617,12 @@ impl App {
             .icon_path
             .as_ref()
             .and_then(|p| load_pixels(p, BIG_ICON, BIG_ICON));
-        let sharp = self.sharp_picker().and_then(|pk| {
-            let img = load_rgba(entry.icon_path.as_ref()?, graphics::SVG_PX)?;
-            Some(graphics::protocol(pk, img, theme_bg()))
-        });
         let desc = system::local_description(&entry);
         let man = system::man_page(&entry);
         let perms = (entry.kind == Kind::Flatpak).then(|| system::read_perms(&entry));
         self.detail = Some(DetailState {
             entry,
             big,
-            sharp,
             desc,
             man,
             scroll: 0,
@@ -748,8 +744,8 @@ impl App {
         let id2 = entry.id.clone();
         if let Some(u) = icon_url {
             std::thread::spawn(move || {
-                if let Some((px, img)) = flathub::fetch_big_icon(&u, BIG_ICON, BIG_ICON) {
-                    let _ = tx2.send(Bg::BigIcon(id2, px, Some(img)));
+                if let Some(px) = flathub::fetch_icon(&u, BIG_ICON, BIG_ICON) {
+                    let _ = tx2.send(Bg::BigIcon(id2, px));
                 }
             });
         }
@@ -759,7 +755,6 @@ impl App {
             btn: 0,
             scroll: 0,
             big: None,
-            sharp: None,
         });
         self.go(Screen::HubDetail);
     }
@@ -891,16 +886,12 @@ impl App {
                         d.info = Some(res);
                     }
                 }
-                Bg::BigIcon(id, px, img) => {
-                    let sharp = img.and_then(|img| {
-                        let pk = self.sharp_picker()?;
-                        Some(graphics::protocol(pk, img, theme_bg()))
-                    });
+                Bg::BigIcon(id, px) => {
                     if let Some(d) = self.hub_detail.as_mut().filter(|d| d.entry.id == id) {
                         d.big = Some(px);
-                        d.sharp = sharp;
                     }
                 }
+                Bg::Image(want, img) => self.images.loaded(want, img),
                 Bg::GhReleases(req, repo, res) => self.gh_releases(req, repo, res),
             }
         }
@@ -2447,17 +2438,31 @@ impl App {
 }
 
 impl App {
-    /// The image protocol to use for sharp icons, if the terminal has one and they're on.
-    pub fn sharp_picker(&self) -> Option<&Picker> {
-        self.gfx
-            .as_ref()
-            .filter(|_| self.cfg.sharp_icons && crate::theme::th().name != "no-color")
+    /// Load the icons the last frame asked for as full images, in a background thread.
+    pub fn load_images(&mut self) {
+        let wants = std::mem::take(&mut self.images.queued);
+        if wants.is_empty() {
+            return;
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            for w in wants {
+                let img = graphics::load(&w);
+                if tx.send(Bg::Image(w, img)).is_err() {
+                    return;
+                }
+            }
+        });
     }
 }
 
-/// The theme's background as RGB, when it is one (Sixel images are blended onto it).
-fn theme_bg() -> Option<(u8, u8, u8)> {
-    graphics::color_rgb(crate::theme::th().bg)
+/// Where an app's icon comes from, for sharp icons: its icon file, or its Flathub icon.
+pub fn icon_source(e: &AppEntry) -> Option<graphics::Source> {
+    match (&e.icon_path, &e.hub.icon_url) {
+        (Some(p), _) => Some(graphics::Source::File(p.clone())),
+        (None, Some(u)) => Some(graphics::Source::Url(u.clone())),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
