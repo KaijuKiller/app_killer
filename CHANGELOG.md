@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-16
 
 ### Added
 - **Sharp icons** on app pages (local and Flathub) in terminals that can show
@@ -15,6 +15,8 @@ All notable changes to this project are documented here. The format follows
     pixel-art icons.
   - **Turning it off:** Options → Sharp icons, or `APP_KILLER_GRAPHICS=off`.
     `APP_KILLER_GRAPHICS=kitty`, `sixel` or `iterm2` forces a protocol.
+
+- `--version` and `--help`.
 
 ### Changed
 - ratatui 0.30 and crossterm 0.29. This also moves `lru` to 0.18, which fixes
@@ -115,6 +117,7 @@ First public release.
   editing, optional Flathub browsing with screenshots via imgcat, and a
   downloads manager with live logs.
 
+[0.7.0]: https://github.com/KaijuKiller/app_killer/releases/tag/v0.7.0
 [0.6.0]: https://github.com/KaijuKiller/app_killer/releases/tag/v0.6.0
 [0.5.0]: https://github.com/KaijuKiller/app_killer/releases/tag/v0.5.0
 [0.4.0]: https://github.com/KaijuKiller/app_killer/releases/tag/v0.4.0

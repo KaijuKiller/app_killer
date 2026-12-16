@@ -1,8 +1,9 @@
-.TH APP_KILLER 1 "December 2026" "app_killer 0.6.0" "User Commands"
+.TH APP_KILLER 1 "December 2026" "app_killer 0.7.0" "User Commands"
 .SH NAME
 app_killer \- terminal application browser for native packages, Flatpaks, AppImages and Snaps
 .SH SYNOPSIS
 .B app_killer
+.RB [ \-\-help " | " \-\-version ]
 .SH DESCRIPTION
 .B app_killer
 shows all installed applications (native packages, Flatpaks, AppImages, Snaps
@@ -14,6 +15,13 @@ permissions. The Updates screen checks Flatpak, the system package manager,
 Snap and tracked GitHub releases, and installs the updates. Flathub browsing
 and GitHub releases are both off by default and can be turned on in Options,
 which also holds the colour themes and per-app Flatpak permissions.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print a short usage message.
+.TP
+.BR \-V ", " \-\-version
+Print the version.
 .SH KEYS
 .TP
 .B Arrow keys / hjkl

@@ -144,7 +144,27 @@ fn run(term: &mut Term, app: &mut App) -> io::Result<()> {
     }
 }
 
+const HELP: &str = "\
+app_killer — a terminal application browser for native packages, Flatpaks,
+AppImages and Snaps.
+
+Usage: app_killer [--help | --version]
+
+Run it with no arguments to open the browser. See `man app_killer` for keys,
+files and environment variables.";
+
 fn main() -> io::Result<()> {
+    if let Some(a) = std::env::args().nth(1) {
+        match a.as_str() {
+            "-V" | "--version" => println!("app_killer {}", env!("CARGO_PKG_VERSION")),
+            "-h" | "--help" => println!("{HELP}"),
+            _ => {
+                eprintln!("app_killer: unknown argument '{a}'\n\n{HELP}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
+    }
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = leave();
