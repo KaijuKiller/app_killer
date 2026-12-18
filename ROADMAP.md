@@ -18,6 +18,7 @@ installed for it, so you can see exactly what's on your system and where.
   - **Flatpaks:** the install location and the exported files (menu entry,
     icons), from `flatpak info --show-location`.
   - **Snaps:** the snap's folder under `/snap` and its data folders.
+  - **NixOS packages:** the package's folder in `/nix/store` and its files.
   - **AppImages:** the AppImage file and any menu entry and icon made for it.
   - **Apps from GitHub releases:** everything app_killer put down for them:
     the AppImage or the unpacked files, the launcher in `~/.local/bin`, the

@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-18
+
+### Added
+- **NixOS support.** Press `n` (or click **❄ NixOS**) to search nixpkgs and
+  install packages without editing a `.nix` file.
+  - **For everyone (default):** app_killer adds the package to a list that its
+    NixOS module reads, then runs `sudo nixos-rebuild switch`. If the rebuild
+    fails, the list is put back.
+  - **Just for you:** `nix profile add`, in the background, no password.
+  - **Removing:** from the NixOS screen, or **Uninstall** on an app page. App
+    pages say where a NixOS app came from; apps from your system
+    configuration explain where to remove them instead.
+  - **Search:** search.nixos.org for your system's channel (default), or this
+    computer's own nixpkgs with `nix search` (Options → NixOS search).
+  - **Non-free packages** are marked, and only the ones you choose are
+    allowed.
+  - **Updates:** a newer release of your channel (flake or channels systems)
+    and the packages in your own profile.
+  - **Setup:** a flake input and two lines for flake configurations; without
+    flakes, app_killer adds the module itself (`s` on the NixOS screen).
+- **Nix packaging:** `flake.nix` (package, overlay, NixOS module, checks),
+  `default.nix` and `nixos/module.nix`. `nix flake check` evaluates a NixOS
+  system with the module.
+
+### Changed
+- When Nix installed app_killer, it no longer offers to update itself from
+  GitHub; Nix updates it.
+
 ## [0.7.1] - 2026-12-16
 
 ### Changed

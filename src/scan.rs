@@ -37,6 +37,9 @@ fn app_dirs(extra_flatpak: &[PathBuf]) -> Vec<(PathBuf, Option<PathBuf>)> {
     for d in xdg_data_dirs() {
         v.push((d.join("applications"), None));
     }
+    if crate::nixos::detect().is_some() {
+        v.extend(crate::nixos::app_dirs().into_iter().map(|d| (d, None)));
+    }
     let mut seen = HashSet::new();
     v.retain(|(p, _)| seen.insert(p.clone()));
     v
@@ -55,6 +58,11 @@ pub fn scan(extra_flatpak: &[PathBuf], icons: &IconIndex) -> Vec<AppEntry> {
             if let Some(e) = parse_desktop(&path, &id, custom.as_ref()) {
                 out.push(e);
             }
+        }
+    }
+    if let Some(nix) = crate::nixos::Installed::load() {
+        for e in out.iter_mut().filter(|e| e.kind == Kind::Native) {
+            e.nix = e.desktop_path.as_deref().and_then(|p| nix.info(p));
         }
     }
     let known: HashSet<PathBuf> = out.iter().filter_map(|e| e.appimage_path.clone()).collect();

@@ -7,6 +7,7 @@ use crate::graphics;
 use crate::icons::{load_pixels, IconIndex};
 use crate::jobs::{Jobs, Status};
 use crate::model::{AppEntry, Kind, Pixels};
+use crate::nixos;
 use crate::scan;
 use crate::system::{self, UninstallPlan};
 use crate::updates::{self, CheckResult, Update, UpdatePlan};
@@ -16,6 +17,9 @@ use ratatui_image::picker::Picker;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
+
+mod nix;
+pub use nix::{NixForm, NixState};
 
 pub const BIG_ICON: u32 = 16;
 
@@ -29,6 +33,8 @@ pub enum Screen {
     Downloads,
     JobLog(usize),
     Updates,
+    /// NixOS packages (only on NixOS).
+    Nix,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,6 +67,10 @@ pub enum Hit {
     BtnUpdSelected,
     BtnUpdAll,
     BtnUpdRefresh,
+    TopNix,
+    NixSearch,
+    NixRow(usize),
+    NixFormRow(usize),
 }
 
 pub enum Suspend {
@@ -90,6 +100,8 @@ pub enum Bg {
     /// A full-size icon for sharp icons (see graphics.rs).
     Image(graphics::Want, Option<image::RgbaImage>),
     GhReleases(u64, String, Result<Vec<Release>, String>),
+    NixInstalled(Option<nixos::Installed>),
+    NixResults(u64, Result<(Vec<nixos::Pkg>, Option<String>), String>),
 }
 
 pub enum InstallSource {
@@ -134,6 +146,7 @@ pub enum Modal {
     },
     PathInput(String),
     GitHub(Box<GhForm>),
+    NixInstall(Box<NixForm>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -185,6 +198,8 @@ impl GhForm {
 pub enum Confirmed {
     Uninstall(Box<AppEntry>, UninstallPlan),
     Update(UpdatePlan),
+    /// Add app_killer's NixOS module to configuration.nix and rebuild.
+    NixSetup,
 }
 
 /// A row of the Options screen.
@@ -195,6 +210,8 @@ pub enum OptItem {
     AutoUpdate,
     SideMenu,
     SharpIcons,
+    /// NixOS search: search.nixos.org or this computer.
+    NixSearch,
     GitHub,
     /// A tracked repository (index into `cfg.github_repos`).
     Repo(usize),
@@ -322,6 +339,9 @@ pub struct App {
     last_click: Option<(Hit, Instant)>,
     pub toast: Option<(String, Instant)>,
     pub upd: UpdatesState,
+    /// How NixOS is set up, when this is NixOS.
+    pub nixos: Option<nixos::Setup>,
+    pub nix: NixState,
 }
 
 fn cycle(v: Option<bool>) -> Option<bool> {
@@ -464,6 +484,8 @@ impl App {
             last_click: None,
             toast: None,
             upd: UpdatesState::default(),
+            nixos: nixos::detect(),
+            nix: NixState::default(),
         }
     }
 
@@ -488,7 +510,8 @@ impl App {
         let extra = self.cfg.extra_flatpak_dirs.clone();
         let gh = self.cfg.github_enabled.then(|| github::CheckInput {
             repos: self.cfg.github_repos.clone(),
-            include_self: true,
+            // Nix keeps app_killer up to date when Nix installed it.
+            include_self: !crate::nixos::exe_in_store(),
             force,
         });
         std::thread::spawn(move || {
@@ -500,6 +523,9 @@ impl App {
     /// (a sudo command run in the real terminal).
     pub fn after_external_change(&mut self) {
         self.rescan();
+        if self.nixos.is_some() || self.screen == Screen::Nix {
+            self.nix_load_installed();
+        }
         if self.upd.checked_at.is_some() {
             self.check_updates(false);
         }
@@ -548,7 +574,11 @@ impl App {
         match self.screen {
             Screen::Main => v.push(Hit::MainSearch),
             Screen::Flathub => v.push(Hit::HubSearch),
+            Screen::Nix => v.push(Hit::NixSearch),
             _ => {}
+        }
+        if self.nixos.is_some() {
+            v.push(Hit::TopNix);
         }
         if self.cfg.flathub_enabled {
             v.push(Hit::TopFlathub);
@@ -781,8 +811,11 @@ impl App {
             OptItem::AutoUpdate,
             OptItem::SideMenu,
             OptItem::SharpIcons,
-            OptItem::GitHub,
         ];
+        if self.nixos.is_some() {
+            v.push(OptItem::NixSearch);
+        }
+        v.push(OptItem::GitHub);
         if self.cfg.github_enabled {
             v.extend((0..self.cfg.github_repos.len()).map(OptItem::Repo));
             v.push(OptItem::AddRepo);
@@ -805,15 +838,20 @@ impl App {
                     let n = self.filtered().len();
                     self.sel = self.sel.min(n.saturating_sub(1));
                     self.refresh_installed_flags();
-                    if let Some(d) = &self.detail {
-                        let still = self
+                    let mut gone = None;
+                    if let Some(d) = self.detail.as_mut() {
+                        match self
                             .apps
                             .iter()
-                            .any(|a| a.id == d.entry.id && a.kind == d.entry.kind);
-                        if !still && self.screen == Screen::Detail {
-                            self.toast(format!("{} is no longer installed", d.entry.name));
-                            self.back();
+                            .find(|a| a.id == d.entry.id && a.kind == d.entry.kind)
+                        {
+                            Some(a) => d.entry.nix = a.nix.clone(),
+                            None => gone = Some(d.entry.name.clone()),
                         }
+                    }
+                    if let Some(name) = gone.filter(|_| self.screen == Screen::Detail) {
+                        self.toast(format!("{name} is no longer installed"));
+                        self.back();
                     }
                 }
                 Bg::Updates(req, res) if req == self.upd.req => {
@@ -893,6 +931,12 @@ impl App {
                 }
                 Bg::Image(want, img) => self.images.loaded(want, img),
                 Bg::GhReleases(req, repo, res) => self.gh_releases(req, repo, res),
+                Bg::NixInstalled(i) => {
+                    self.nix.installed = i;
+                    let n = self.nix.rows().len();
+                    self.nix.sel = self.nix.sel.min(n.saturating_sub(1));
+                }
+                Bg::NixResults(req, res) => self.nix_results(req, res),
             }
         }
         let mut rescan = false;
@@ -926,6 +970,9 @@ impl App {
         }
         if rescan {
             self.rescan();
+            if self.nixos.is_some() {
+                self.nix_load_installed();
+            }
             if self.upd.checked_at.is_some() {
                 self.check_updates(false);
             }
@@ -998,6 +1045,10 @@ impl App {
             }
             None => system::uninstall_plan(&e),
         };
+        self.ask_uninstall_plan(e, plan);
+    }
+
+    fn ask_uninstall_plan(&mut self, e: AppEntry, plan: UninstallPlan) {
         let body = match &plan {
             UninstallPlan::Unsupported(m) => {
                 self.message("Can't uninstall", m.clone());
@@ -1011,6 +1062,10 @@ impl App {
                     "This needs administrator rights. app_killer will pause and run:\n\n  {cmd}"
                 )
             }
+            UninstallPlan::NixSystem(_) => format!(
+                "{} was installed for everyone. app_killer will take it off its NixOS package list and rebuild the system. This needs administrator rights, so app_killer will pause and ask for your password.",
+                e.name
+            ),
             UninstallPlan::DeleteFiles(files) => format!(
                 "{}These files will be deleted:\n\n{}",
                 e.github
@@ -1049,6 +1104,15 @@ impl App {
                     title: format!("Uninstall {}", e.name),
                 });
             }
+            UninstallPlan::NixSystem(list) => match nixos::apply_command(&list) {
+                Ok(cmd) => {
+                    self.suspend = Some(Suspend::Shell {
+                        cmd,
+                        title: format!("Uninstall {} (NixOS rebuild)", e.name),
+                    })
+                }
+                Err(err) => self.message("Can't uninstall", err),
+            },
             UninstallPlan::DeleteFiles(files) => {
                 let errs: Vec<String> = files
                     .iter()
@@ -1623,6 +1687,18 @@ impl App {
     fn activate(&mut self, hit: Hit) {
         match hit {
             Hit::TopFlathub => self.open_flathub(),
+            Hit::TopNix => self.open_nix(),
+            Hit::NixSearch => self.nix.searching = true,
+            Hit::NixRow(i) => {
+                self.nix.sel = i;
+                self.nix_activate();
+            }
+            Hit::NixFormRow(i) => {
+                if let Modal::NixInstall(f) = &mut self.modal {
+                    f.row = i;
+                }
+                self.nix_form_activate();
+            }
             Hit::TopDownloads => self.go(Screen::Downloads),
             Hit::TopOptions => {
                 let t = match self.screen {
@@ -1799,6 +1875,15 @@ impl App {
                 });
             }
             OptItem::Theme => self.cycle_theme(1),
+            OptItem::NixSearch => {
+                self.cfg.nix_search_local = !self.cfg.nix_search_local;
+                self.cfg.save();
+                self.toast(if self.cfg.nix_search_local {
+                    "NixOS search: this computer (nix search)"
+                } else {
+                    "NixOS search: search.nixos.org"
+                });
+            }
             OptItem::AutoUpdate => {
                 self.cfg.check_updates_on_startup = !self.cfg.check_updates_on_startup;
                 self.cfg.save();
@@ -1955,6 +2040,10 @@ impl App {
                 action: Confirmed::Update(plan),
                 ..
             } => self.do_update(plan),
+            Modal::Confirm {
+                action: Confirmed::NixSetup,
+                ..
+            } => self.nix_do_setup(),
             Modal::PathInput(s) => self.handle_drop(&s),
             Modal::Install(f) => self.modal = Modal::Install(f),
             _ => {}
@@ -1969,6 +2058,9 @@ impl App {
             Modal::GitHub(f) if f.editing => f.input.push_str(s.trim()),
             Modal::Install(f) if f.editing => f.custom.push_str(s.trim()),
             _ if self.screen == Screen::Main && self.searching => self.filter.push_str(s.trim()),
+            _ if self.screen == Screen::Nix && self.nix.searching => {
+                self.nix.search.push_str(s.trim())
+            }
             _ if self.screen == Screen::Flathub && self.hub.searching => {
                 self.hub.search.push_str(s.trim())
             }
@@ -2006,6 +2098,10 @@ impl App {
                         self.hub.nav_focus = false;
                     }
                     Hit::DlRow(i) if !(double || self.dl_sel == i) => self.dl_sel = i,
+                    Hit::NixRow(i) if !(double || self.nix.sel == i) => {
+                        self.nix.sel = i;
+                        self.nix.searching = false;
+                    }
                     _ => self.activate(h),
                 }
             }
@@ -2022,6 +2118,14 @@ impl App {
                     }
                     Screen::Flathub => {
                         move_grid(&mut self.hub.sel, self.hub.items.len(), self.hub.cols, code);
+                    }
+                    Screen::Nix => {
+                        let n = self.nix.rows().len().saturating_sub(1);
+                        self.nix.sel = if down {
+                            (self.nix.sel + 1).min(n)
+                        } else {
+                            self.nix.sel.saturating_sub(1)
+                        };
                     }
                     Screen::Updates => {
                         let n = self.upd.items.len().saturating_sub(1);
@@ -2085,6 +2189,7 @@ impl App {
             Screen::Flathub => self.hub_key(k),
             Screen::Downloads => self.downloads_key(k),
             Screen::Updates => self.updates_key(k),
+            Screen::Nix => self.nix_key(k),
             Screen::JobLog(_) => match k.code {
                 KeyCode::Esc | KeyCode::Char('q') | KeyCode::Backspace => self.back(),
                 KeyCode::Up | KeyCode::Char('k') => self.scroll_screen(-1),
@@ -2154,6 +2259,7 @@ impl App {
                 }
             }
             Modal::GitHub(_) => self.gh_key(k),
+            Modal::NixInstall(_) => self.nix_form_key(k),
             Modal::None => {}
         }
     }
@@ -2205,6 +2311,7 @@ impl App {
             KeyCode::Char('d') => self.go(Screen::Downloads),
             KeyCode::Char('u') => self.open_updates(),
             KeyCode::Char('f') => self.open_flathub(),
+            KeyCode::Char('n') if self.nixos.is_some() => self.open_nix(),
             KeyCode::Char('i') => self.modal = Modal::PathInput(String::new()),
             KeyCode::Char('a') => self.open_github(""),
             KeyCode::F(3) => {

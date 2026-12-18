@@ -91,6 +91,7 @@ done
 tar --owner=0 --group=0 --numeric-owner --transform "s,^,app_killer-$VER/," \
     --transform "s,^app_killer-$VER/packaging/app_killer.spec$,app_killer-$VER/app_killer.spec," \
     -czf "$OUT/app_killer-$VER-source.tar.gz" \
-    Cargo.toml Cargo.lock README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md .cargo src packaging
+    Cargo.toml Cargo.lock README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.md .cargo src packaging \
+    flake.nix flake.lock default.nix package.nix nixos
 (cd "$OUT" && sha256sum * > SHA256SUMS)
 echo "==> done:"; ls -l "$OUT"

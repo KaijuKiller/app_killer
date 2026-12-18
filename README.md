@@ -9,7 +9,9 @@ A terminal application browser for Linux, built with Rust and
 (native packages, Flatpaks, AppImages, Snaps and apps from GitHub releases) in a
 grid of tiles with pixel-art logos. From there you can launch, update and
 uninstall apps, install Flatpaks by dragging them into the window, install and
-update apps straight from GitHub, and optionally browse Flathub.
+update apps straight from GitHub, and optionally browse Flathub. On NixOS it
+searches nixpkgs and installs packages for everyone or just for you, without
+editing any .nix file.
 
 It shares its look with [play_killer](https://github.com/KaijuKiller/play_killer)
 and [chat_killer](https://github.com/KaijuKiller/chat_killer): the same themes,
@@ -131,6 +133,79 @@ do, app_killer never contacts GitHub.
   checks an hour, and the automatic check asks about each repository at most
   once a day. **Check again** in Updates always asks.
 
+## NixOS
+
+On NixOS, press `n` (or click **❄ NixOS** in the top bar) to open the NixOS
+packages screen. Press `/` to search nixpkgs, then Enter on a package to install
+it. You choose who gets it:
+
+- **Everyone (system-wide, the default):** app_killer adds the package to its
+  list in `/etc/nixos/app_killer/packages.json` and runs
+  `sudo nixos-rebuild switch`. Its NixOS module reads that list, so you never
+  edit a `.nix` file. If the rebuild fails, the list is put back as it was.
+- **Just me:** `nix profile add nixpkgs#<package>`, in the background, no
+  password needed.
+
+Enter on an installed package (or `x`) removes it the same way. App pages say
+where an app came from (installed by app_killer, your own profile, or the
+system configuration), and **Uninstall** works for the first two.
+Packages with a non-free license are marked, and allowed one by one when you
+install them.
+
+**Search** uses search.nixos.org for your system's channel. To search with
+this computer's own nixpkgs instead (`nix search`), change **NixOS search** in
+Options.
+
+**Updates** shows a newer release of your system's channel. Updating runs
+`nix flake update` and `nixos-rebuild switch` for a flake, or
+`nixos-rebuild switch --upgrade` without flakes. Packages installed just for
+you are updated with `nix profile upgrade --all`.
+
+### Setting up the module
+
+Installing for everyone needs app_killer's NixOS module, once.
+
+**With a flake** (`/etc/nixos/flake.nix`):
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+  inputs.app_killer.url = "github:KaijuKiller/app_killer";
+  inputs.app_killer.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs = { nixpkgs, app_killer, ... }: {
+    nixosConfigurations.my-pc = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        app_killer.nixosModules.default
+        {
+          programs.app-killer.enable = true;
+          programs.app-killer.packageList = ./app_killer/packages.json;
+        }
+      ];
+    };
+  };
+}
+```
+
+then `sudo nixos-rebuild switch`. If `/etc/nixos` is a git repository,
+app_killer adds the list to git (without committing it) so the flake can see it.
+
+**Without flakes**, press `s` on the NixOS screen: app_killer adds one line to
+the imports in `/etc/nixos/configuration.nix` (keeping the old file as
+`configuration.nix.app_killer-backup`) and rebuilds. To do it by hand instead:
+
+```nix
+imports = [ "${builtins.fetchTarball "https://github.com/KaijuKiller/app_killer/archive/refs/tags/v0.8.0.tar.gz"}/nixos/module.nix" ];
+programs.app-killer.enable = true;
+```
+
+**Module options** (`programs.app-killer.*`): `enable`, `package`,
+`packageList`, `listFile`, `allowUnfree` (allow the non-free packages you chose
+in app_killer; default on) and `runDownloadedApps` (turns on
+`programs.appimage` and `programs.nix-ld`, so apps from GitHub releases run;
+default on).
+
 ## Install
 
 Download a release for your machine from the [Releases page](https://github.com/KaijuKiller/app_killer/releases/latest).
@@ -149,26 +224,32 @@ Run `uname -m` if you're not sure:
 **Debian, Ubuntu, Raspberry Pi OS, Mint, DietPi**
 
 ```bash
-sudo apt install ./app-killer_0.7.1-1_arm64.deb
+sudo apt install ./app-killer_0.8.0-1_arm64.deb
 ```
 
 **Arch Linux, Arch Linux ARM, Manjaro**
 
 ```bash
-sudo pacman -U app_killer-0.7.1-1-aarch64.pkg.tar.xz
+sudo pacman -U app_killer-0.8.0-1-aarch64.pkg.tar.xz
 ```
 
 **Fedora, openSUSE** (builds an RPM from the source release)
 
 ```bash
-rpmbuild -ta app_killer-0.7.1-source.tar.gz
+rpmbuild -ta app_killer-0.8.0-source.tar.gz
+```
+
+**NixOS** (see [NixOS](#nixos) for the module, which also installs app_killer)
+
+```bash
+nix profile add github:KaijuKiller/app_killer
 ```
 
 **Any distro, including Alpine, Void and Gentoo** (portable tarball)
 
 ```bash
-tar -xzf app_killer-0.7.1-linux-arm64.tar.gz
-cd app_killer-0.7.1-linux-arm64
+tar -xzf app_killer-0.8.0-linux-arm64.tar.gz
+cd app_killer-0.8.0-linux-arm64
 ./app_killer              # run it straight away, or:
 ./install.sh              # install (system-wide as root, else into ~/.local)
 ./install.sh --uninstall  # remove it again
@@ -199,6 +280,9 @@ cargo build --release
 
 `cargo test` runs the unit tests.
 
+With Nix, `nix build` builds the package and `nix flake check` also evaluates a
+small NixOS system with the module. `nix-build` works without flakes.
+
 ### Release packages
 
 `packaging/build-release.sh` builds every release artifact into `dist/`:
@@ -212,10 +296,11 @@ from `Cargo.toml`.
 
 | Where | Keys |
 |---|---|
-| Grid | arrows/hjkl move · Enter open · `/` search · `[` `]` or `1-6` category · F3 side menu · Tab top bar · `a` add from GitHub · `i` install file · `u` updates · `d` downloads · `f` Flathub · `o` options · `r` rescan · `q` quit |
+| Grid | arrows/hjkl move · Enter open · `/` search · `[` `]` or `1-6` category · F3 side menu · Tab top bar · `a` add from GitHub · `n` NixOS packages · `i` install file · `u` updates · `d` downloads · `f` Flathub · `o` options · `r` rescan · `q` quit |
 | App page | ←/→/Tab pick button · Enter press · ↑↓ PgUp/PgDn scroll · `p` permissions · `s` screenshots (Flathub) · Esc back |
 | Updates | ↑↓ move · Space select · `a` select all · Enter update selected · `U` update all · `r` check again · `R` refresh package lists |
 | Options | ↑↓ move · Space toggle · ←→ theme · `e` save theme as a file · `x` stop tracking a repository |
+| NixOS | `/` search nixpkgs (Enter to run, Esc to clear) · ↑↓ move · Enter install or remove · `x` remove · `s` setup · `r` reload |
 | Flathub | `/` search all of Flathub (Enter to run, Esc to clear) · Tab/↑ nav bar · `[` `]` category · `1-3` sort · `r` reverse · `R` reload |
 | Downloads | ↑↓ · Enter log · `c` clear finished |
 

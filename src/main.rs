@@ -9,6 +9,7 @@ mod graphics;
 mod icons;
 mod jobs;
 mod model;
+mod nixos;
 mod scan;
 mod system;
 mod theme;
@@ -162,6 +163,12 @@ fn main() -> io::Result<()> {
         match a.as_str() {
             "-V" | "--version" => println!("app_killer {}", env!("CARGO_PKG_VERSION")),
             "-h" | "--help" => println!("{HELP}"),
+            // Run by app_killer itself with sudo (see nixos.rs).
+            "--nixos-apply" => match std::env::args().nth(2) {
+                Some(f) => std::process::exit(nixos::apply_main(&f)),
+                None => std::process::exit(2),
+            },
+            "--nixos-setup" => std::process::exit(nixos::setup_main()),
             _ => {
                 eprintln!("app_killer: unknown argument '{a}'\n\n{HELP}");
                 std::process::exit(2);

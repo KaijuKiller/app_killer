@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "packages": [
+    { "attr": "hello", "pname": "hello" },
+    { "attr": "python3Packages.requests", "pname": "requests" },
+    { "attr": "no-such-package-xyz", "pname": "no-such-package-xyz" },
+    { "attr": "unrar", "pname": "unrar", "unfree": true }
+  ]
+}

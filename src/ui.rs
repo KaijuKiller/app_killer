@@ -38,6 +38,8 @@ macro_rules! sharp {
     };
 }
 
+mod nix;
+
 const BOLD: Modifier = Modifier::BOLD;
 const TILE_MIN_W: u16 = 28;
 const TILE_H: u16 = 6;
@@ -301,6 +303,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Screen::Downloads => draw_downloads(f, area, app, &mut hits),
         Screen::JobLog(id) => draw_joblog(f, area, app, id, &mut hits),
         Screen::Updates => draw_updates(f, area, app, &mut hits),
+        Screen::Nix => nix::draw_nix(f, area, app, &mut hits),
     }
     if !matches!(app.modal, Modal::None) {
         hits.clear();
@@ -381,7 +384,8 @@ fn top_bar(
     let btns = app.top_buttons();
     let label = |b: &Hit, short: bool| -> (String, String) {
         match b {
-            Hit::MainSearch | Hit::HubSearch => {
+            Hit::TopNix => ("❄".into(), if short { "".into() } else { "NixOS".into() }),
+            Hit::MainSearch | Hit::HubSearch | Hit::NixSearch => {
                 ("/".into(), if short { "".into() } else { "Search".into() })
             }
             Hit::TopFlathub => ("⬇".into(), if short { "".into() } else { "Flathub".into() }),
@@ -1162,7 +1166,13 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             .map(|l| l.centered())
             .collect(),
     };
-    let mut meta = vec![Span::styled(e.kind.title(), st(t.dim))];
+    let mut meta = vec![Span::styled(
+        match &e.nix {
+            Some(n) => crate::nixos::origin_label(&n.origin),
+            None => e.kind.title(),
+        },
+        st(t.dim),
+    )];
     if let Some(s) = &e.flatpak_scope {
         meta.push(Span::styled(format!(" · {s}"), st(t.dim)));
     }
@@ -1195,6 +1205,9 @@ fn draw_detail(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             ),
             Span::styled("  u opens Updates", st(t.dim)),
         ]));
+    }
+    if let Some(n) = &e.nix {
+        head.push(kv("Package", n.store_name.clone()));
     }
     if let Some(p) = &e.appimage_path {
         head.push(kv("File", p.display().to_string()));
@@ -2262,6 +2275,30 @@ fn draw_options(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             Span::styled(gfx_note, st(t.dim)),
         ]),
     );
+    if let Some(s) = &app.nixos {
+        put(
+            f,
+            hits,
+            &mut y,
+            idx_of(OptItem::NixSearch),
+            Line::from(vec![
+                Span::styled("NixOS search  ", st(t.white)),
+                Span::styled("‹ ", st(t.dim)),
+                Span::styled(
+                    if app.cfg.nix_search_local {
+                        "this computer (nix search)"
+                    } else {
+                        "search.nixos.org"
+                    },
+                    st(t.bright).add_modifier(BOLD),
+                ),
+                Span::styled(
+                    format!(" ›  {} · {} config", s.channel, s.mode()),
+                    st(t.dim),
+                ),
+            ]),
+        );
+    }
     y += 1;
     put_section(
         f,
@@ -2462,6 +2499,7 @@ fn draw_modal(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let t = th();
     match &app.modal {
         Modal::None => {}
+        Modal::NixInstall(form) => nix::draw_nix_form(f, area, form, app, hits),
         Modal::Message { title, body } => {
             let h = Paragraph::new(body.clone())
                 .wrap(Wrap { trim: false })
@@ -2494,7 +2532,7 @@ fn draw_modal(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             action,
         } => {
             let yes_style = match action {
-                Confirmed::Update(_) => primary_style(),
+                Confirmed::Update(_) | Confirmed::NixSetup => primary_style(),
                 Confirmed::Uninstall(..) => Style::new().bg(t.danger).fg(t.accent_fg),
             };
             let h = Paragraph::new(body.clone())

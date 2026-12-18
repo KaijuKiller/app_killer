@@ -1,4 +1,4 @@
-.TH APP_KILLER 1 "December 2026" "app_killer 0.7.1" "User Commands"
+.TH APP_KILLER 1 "December 2026" "app_killer 0.8.0" "User Commands"
 .SH NAME
 app_killer \- terminal application browser for native packages, Flatpaks, AppImages and Snaps
 .SH SYNOPSIS
@@ -15,6 +15,33 @@ permissions. The Updates screen checks Flatpak, the system package manager,
 Snap and tracked GitHub releases, and installs the updates. Flathub browsing
 and GitHub releases are both off by default and can be turned on in Options,
 which also holds the colour themes and per-app Flatpak permissions.
+.PP
+On NixOS, the NixOS screen searches nixpkgs and installs packages either for
+everyone (system-wide) or just for you. Installing for everyone adds the
+package to a small list that app_killer's NixOS module reads, then rebuilds the
+system with
+.BR nixos\-rebuild (8),
+so no .nix file has to be edited by hand. Installing just for you uses
+.BR "nix profile" .
+.SH NIXOS SETUP
+Installing for everyone needs app_killer's NixOS module once. With a flake
+configuration, add the flake
+.I github:KaijuKiller/app_killer
+as an input, add its
+.I nixosModules.default
+to your system's modules, and set
+.RS
+.nf
+programs.app\-killer.enable = true;
+programs.app\-killer.packageList = ./app_killer/packages.json;
+.fi
+.RE
+Without flakes, press
+.B s
+on the NixOS screen and app_killer adds the module to the imports in
+.I /etc/nixos/configuration.nix
+and rebuilds (it keeps the old file as
+.IR configuration.nix.app_killer\-backup ).
 .SH OPTIONS
 .TP
 .BR \-h ", " \-\-help
@@ -51,10 +78,15 @@ Downloads and install jobs.
 .TP
 .B u
 Updates: check for and install updates to Flatpaks, system packages
-(apt, dnf, zypper, pacman) and Snaps.
+(apt, dnf, zypper, pacman), Snaps and, on NixOS, the system (a newer release of
+its nixpkgs channel) and your own Nix profile.
 .TP
 .B f
 Flathub browser (when enabled).
+.TP
+.B n
+NixOS packages (on NixOS): / search, Enter install or remove, x remove,
+s setup, r reload.
 .TP
 .B i
 Install a Flatpak file by path.
@@ -74,6 +106,13 @@ What was installed from GitHub releases.
 .TP
 .I ~/.cache/app_killer/
 Downloaded Flathub icons, screenshots and GitHub downloads.
+.TP
+.I /etc/nixos/app_killer/packages.json
+NixOS: the packages app_killer installed for everyone. The module reads it;
+app_killer writes it.
+.TP
+.I /etc/app_killer/nixos.json
+NixOS: written by the module, tells app_killer where the list is.
 .SH ENVIRONMENT
 .TP
 .B NO_COLOR
@@ -94,8 +133,29 @@ or
 .B iterm2
 uses that image protocol for icons instead of asking the
 terminal which one it supports.
+.TP
+.B APP_KILLER_NIXOS_ROOT
+Treat this folder as the root of a NixOS system (for testing). Ignored when
+app_killer runs under sudo.
+.SH INTERNAL OPTIONS
+These are run by app_killer itself, as root through
+.BR sudo (8),
+and are listed here so you know what you're asked to approve.
+.TP
+.BI \-\-nixos\-apply " file"
+Check the package list in
+.IR file ,
+save it as the module's list (only to the path the module names), and run
+.BR "nixos\-rebuild switch" .
+If the rebuild fails, the old list is put back.
+.TP
+.B \-\-nixos\-setup
+Add app_killer's NixOS module to configuration.nix and rebuild; undone if the
+rebuild fails.
 .SH WWW
 https://github.com/KaijuKiller/app_killer
 .SH SEE ALSO
 .BR flatpak (1),
+.BR nix (1),
+.BR nixos\-rebuild (8),
 .BR imgcat (1)

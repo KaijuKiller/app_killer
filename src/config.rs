@@ -34,6 +34,8 @@ pub struct Config {
     pub github_repos: Vec<TrackedRepo>,
     /// Draw icons as real images when the terminal supports it.
     pub sharp_icons: bool,
+    /// NixOS: search with `nix search` on this computer instead of search.nixos.org.
+    pub nix_search_local: bool,
 }
 
 impl Default for Config {
@@ -47,6 +49,7 @@ impl Default for Config {
             github_enabled: false,
             github_repos: Vec::new(),
             sharp_icons: true,
+            nix_search_local: false,
         }
     }
 }

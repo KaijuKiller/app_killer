@@ -75,6 +75,8 @@ pub struct AppEntry {
     /// The desktop entry says it runs in a terminal.
     pub terminal: bool,
     pub hub: HubMeta,
+    /// Where a NixOS app came from (see nixos.rs).
+    pub nix: Option<crate::nixos::NixInfo>,
 }
 
 impl AppEntry {
@@ -95,6 +97,7 @@ impl AppEntry {
             github: None,
             terminal: false,
             hub: HubMeta::default(),
+            nix: None,
         }
     }
 

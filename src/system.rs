@@ -353,6 +353,8 @@ pub enum UninstallPlan {
     /// Needs root: drop out of the TUI and run interactively (sudo prompt).
     Interactive(String),
     DeleteFiles(Vec<PathBuf>),
+    /// NixOS: install this package list for everyone and rebuild (in the real terminal).
+    NixSystem(crate::nixos::List),
     Unsupported(String),
 }
 
@@ -385,6 +387,25 @@ pub fn uninstall_plan(e: &AppEntry) -> UninstallPlan {
                 UninstallPlan::Unsupported("Couldn't locate the AppImage file.".into())
             } else {
                 UninstallPlan::DeleteFiles(files)
+            }
+        }
+        Kind::Native if e.nix.is_some() => {
+            use crate::nixos::{self, Origin};
+            let info = e.nix.as_ref().expect("checked");
+            if let Some(why) = nixos::cant_remove(info) {
+                return UninstallPlan::Unsupported(why);
+            }
+            match &info.origin {
+                Origin::Managed(attr) => match nixos::detect().filter(|s| s.system_ready()) {
+                    Some(s) => UninstallPlan::NixSystem(nixos::read_list(&s).without(attr)),
+                    None => UninstallPlan::Unsupported(
+                        "app_killer's NixOS module isn't set up any more, so it can't change the package list.".into(),
+                    ),
+                },
+                Origin::Profile(el, legacy) => {
+                    UninstallPlan::Job(nixos::user_remove_argv(el, *legacy), vec![])
+                }
+                _ => UninstallPlan::Unsupported("Unknown NixOS origin.".into()),
             }
         }
         Kind::Native => {

@@ -20,6 +20,10 @@ pub enum Source {
     Pacman,
     Snap,
     GitHub,
+    /// The whole NixOS system (a newer nixpkgs release).
+    NixOS,
+    /// Packages installed just for the user with Nix.
+    NixProfile,
 }
 
 impl Source {
@@ -32,6 +36,8 @@ impl Source {
             Source::Pacman => "PACMAN",
             Source::Snap => "SNAP",
             Source::GitHub => "GITHUB",
+            Source::NixOS => "NIXOS",
+            Source::NixProfile => "NIX",
         }
     }
     pub fn color(self) -> Color {
@@ -39,6 +45,7 @@ impl Source {
             Source::Flatpak => Kind::Flatpak.color(),
             Source::Snap => Kind::Snap.color(),
             Source::GitHub => Kind::GitHub.color(),
+            Source::NixOS | Source::NixProfile => Color::Rgb(82, 119, 195),
             _ => Kind::Native.color(),
         }
     }
@@ -146,6 +153,9 @@ pub fn check_all(
     if which("snap").is_some() {
         check_snap(&mut r);
     }
+    if let Some(s) = crate::nixos::detect() {
+        check_nixos(&s, &mut r);
+    }
     if let Some(input) = gh {
         r.sources.push("GitHub".into());
         let (found, notes) = crate::github::check(&input);
@@ -166,7 +176,7 @@ pub fn check_all(
     }
     if r.sources.is_empty() {
         r.notes.push(
-            "No supported package managers were found (flatpak, apt, dnf, zypper, pacman, snap)."
+            "No supported package managers were found (flatpak, apt, dnf, zypper, pacman, snap, nix)."
                 .into(),
         );
     }
@@ -365,6 +375,22 @@ fn check_snap(r: &mut CheckResult) {
     }
 }
 
+fn check_nixos(s: &crate::nixos::Setup, r: &mut CheckResult) {
+    r.sources.push(format!("NixOS ({})", s.channel));
+    let c = crate::nixos::check_updates(s);
+    r.notes.extend(c.notes);
+    if let Some((cur, new)) = c.system {
+        let mut u = native_item(Source::NixOS, "system", &cur, &new);
+        u.name = format!("NixOS system ({})", s.channel);
+        r.items.push(u);
+    }
+    if let Some((cur, new, n)) = c.profile {
+        let mut u = native_item(Source::NixProfile, "profile", &cur, &new);
+        u.name = format!("Your Nix packages ({n})");
+        r.items.push(u);
+    }
+}
+
 // ---------- applying ----------
 
 pub struct FlatpakJob {
@@ -454,6 +480,21 @@ pub fn plan(items: &[&Update], all: bool) -> UpdatePlan {
             .map(|u| shell_quote(&u.id))
             .collect()
     };
+    // Nix: the user's own packages in the background, the system in the real terminal.
+    if items.iter().any(|u| u.source == Source::NixProfile) {
+        p.jobs.push(FlatpakJob {
+            title: "Update your Nix packages".into(),
+            argv: crate::nixos::user_upgrade_argv(),
+            env: vec![],
+            app_id: None,
+        });
+    }
+    if items.iter().any(|u| u.source == Source::NixOS) {
+        if let Some(s) = crate::nixos::detect() {
+            p.shell
+                .push(crate::nixos::system_update_commands(&s).join(" && "));
+        }
+    }
     for s in [
         Source::Apt,
         Source::Dnf,
@@ -481,7 +522,9 @@ pub fn plan(items: &[&Update], all: bool) -> UpdatePlan {
             }
             (Source::Snap, true) => "snap refresh".to_string(),
             (Source::Snap, false) => format!("snap refresh {pk}"),
-            (Source::Flatpak | Source::GitHub, _) => unreachable!(),
+            (Source::Flatpak | Source::GitHub | Source::NixOS | Source::NixProfile, _) => {
+                unreachable!()
+            }
         };
         p.shell.push(sudo(&cmd));
     }
