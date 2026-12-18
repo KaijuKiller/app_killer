@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows
 ### Added
 - **NixOS support.** Press `n` (or click **❄ NixOS**) to search nixpkgs and
   install packages without editing a `.nix` file.
+  - **Same look:** packages appear as tiles in a grid, like the main screen
+    and Flathub, with the app's name and icon from its menu entry and your
+    icon theme (sharp icons included), or its initials when there's no icon.
   - **For everyone (default):** app_killer adds the package to a list that its
     NixOS module reads, then runs `sudo nixos-rebuild switch`. If the rebuild
     fails, the list is put back.

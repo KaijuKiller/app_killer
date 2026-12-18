@@ -562,6 +562,26 @@ fn placeholder(name: &str, bg: Color) -> Vec<Line<'static>> {
 /// The second line of a tile: package type and where it came from.
 fn tile_kind(e: &AppEntry) -> Line<'static> {
     let t = th();
+    if e.kind == Kind::Nixpkgs {
+        let mut v = vec![match e.hub.state {
+            Some(s) => Span::styled(
+                if s == "for everyone" {
+                    "✔ Everyone"
+                } else {
+                    "✔ Just you"
+                },
+                st(t.ok),
+            ),
+            None => Span::styled(e.id.clone(), st(Kind::Nixpkgs.color())),
+        }];
+        if !e.hub.version.is_empty() {
+            v.push(Span::styled(format!(" · {}", e.hub.version), st(t.dim)));
+        }
+        if e.hub.unfree {
+            v.push(Span::styled(" · unfree", st(t.bright)));
+        }
+        return Line::from(v);
+    }
     if e.kind == Kind::Flathub {
         let mut v = vec![if e.hub.installed {
             Span::styled("Installed", st(t.ok))

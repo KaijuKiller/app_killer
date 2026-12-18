@@ -761,6 +761,9 @@ pub struct Pkg {
     pub license: String,
     pub unfree: bool,
     pub programs: Vec<String>,
+    /// The name and icon from the package's menu entry, when it has one.
+    pub app_name: String,
+    pub icon_name: String,
 }
 
 fn system() -> String {
@@ -868,7 +871,8 @@ fn query_body(q: &str, size: usize) -> Value {
         }},
         "_source": ["package_attr_name", "package_pname", "package_pversion",
             "package_description", "package_longDescription", "package_homepage",
-            "package_license", "package_license_set", "package_platforms", "package_programs"]
+            "package_license", "package_license_set", "package_platforms", "package_programs",
+            "package_desktop_entries"]
     })
 }
 
@@ -963,6 +967,23 @@ fn parse_hits(v: &Value) -> Vec<Pkg> {
             .filter_map(|l| l["fullName"].as_str().or(l["shortName"].as_str()))
             .collect::<Vec<_>>()
             .join(", ");
+        // The first menu entry that's shown in menus: (name, icon).
+        let entries: Vec<&Value> = s["package_desktop_entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .collect();
+        let entry = entries
+            .iter()
+            .find(|d| d["noDisplay"].as_bool() != Some(true))
+            .or(entries.first())
+            .map(|d| {
+                (
+                    d["desktopName"].as_str().unwrap_or("").to_string(),
+                    d["icon"].as_str().unwrap_or("").to_string(),
+                )
+            })
+            .unwrap_or_default();
         out.push(Pkg {
             pname: get("package_pname"),
             version: get("package_pversion"),
@@ -975,6 +996,8 @@ fn parse_hits(v: &Value) -> Vec<Pkg> {
             license,
             unfree,
             programs: strs(&s["package_programs"]),
+            app_name: entry.0,
+            icon_name: entry.1,
             attr,
         });
     }
@@ -1692,7 +1715,8 @@ mod tests {
         let v = json!({"hits":{"hits":[
             {"_source":{"package_attr_name":"google-chrome","package_pname":"google-chrome","package_pversion":"159",
               "package_platforms":[system()],"package_license":[{"fullName":"Unfree","shortName":"unfree"}],
-              "package_homepage":["https://x"],"package_description":"Browser"}},
+              "package_homepage":["https://x"],"package_description":"Browser",
+              "package_desktop_entries":[{"desktopName":"Hidden","icon":"h","noDisplay":true},{"desktopName":"Google Chrome","icon":"google-chrome","noDisplay":false}]}},
             {"_source":{"package_attr_name":"google-chrome","package_platforms":[system()]}},
             {"_source":{"package_attr_name":"mac-only","package_platforms":["aarch64-darwin"]}},
             {"_source":{"package_attr_name":"hello","package_platforms":[],"package_license":[{"fullName":"GNU GPL v3"}]}}
@@ -1700,6 +1724,11 @@ mod tests {
         let p = parse_hits(&v);
         assert_eq!(p.len(), 2);
         assert!(p[0].unfree && p[0].homepage == "https://x");
+        assert_eq!(
+            (p[0].app_name.as_str(), p[0].icon_name.as_str()),
+            ("Google Chrome", "google-chrome")
+        );
+        assert!(p[1].app_name.is_empty());
         assert!(!p[1].unfree && p[1].license == "GNU GPL v3");
     }
 

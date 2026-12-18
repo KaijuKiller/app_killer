@@ -136,8 +136,9 @@ do, app_killer never contacts GitHub.
 ## NixOS
 
 On NixOS, press `n` (or click **❄ NixOS** in the top bar) to open the NixOS
-packages screen. Press `/` to search nixpkgs, then Enter on a package to install
-it. You choose who gets it:
+packages screen. Packages show as tiles in the same grid as the main screen,
+with the app's icon when your icon theme has one. Press `/` to search nixpkgs,
+then Enter on a package to install it. You choose who gets it:
 
 - **Everyone (system-wide, the default):** app_killer adds the package to its
   list in `/etc/nixos/app_killer/packages.json` and runs
@@ -300,7 +301,7 @@ from `Cargo.toml`.
 | App page | ←/→/Tab pick button · Enter press · ↑↓ PgUp/PgDn scroll · `p` permissions · `s` screenshots (Flathub) · Esc back |
 | Updates | ↑↓ move · Space select · `a` select all · Enter update selected · `U` update all · `r` check again · `R` refresh package lists |
 | Options | ↑↓ move · Space toggle · ←→ theme · `e` save theme as a file · `x` stop tracking a repository |
-| NixOS | `/` search nixpkgs (Enter to run, Esc to clear) · ↑↓ move · Enter install or remove · `x` remove · `s` setup · `r` reload |
+| NixOS | `/` search nixpkgs (Enter to run, Esc to clear) · arrows/hjkl move · Enter install or remove · `x` remove · `s` setup · `r` reload |
 | Flathub | `/` search all of Flathub (Enter to run, Esc to clear) · Tab/↑ nav bar · `[` `]` category · `1-3` sort · `r` reverse · `R` reload |
 | Downloads | ↑↓ · Enter log · `c` clear finished |
 

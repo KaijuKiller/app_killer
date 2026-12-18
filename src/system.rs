@@ -370,6 +370,9 @@ pub fn uninstall_plan(e: &AppEntry) -> UninstallPlan {
             ],
             e.flatpak_env(),
         ),
+        Kind::Nixpkgs => {
+            UninstallPlan::Unsupported("Remove nixpkgs packages from the NixOS screen.".into())
+        }
         Kind::GitHub => UninstallPlan::Unsupported(
             "app_killer has no record of installing this app from GitHub.".into(),
         ),

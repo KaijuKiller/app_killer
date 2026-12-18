@@ -102,6 +102,7 @@ pub enum Bg {
     GhReleases(u64, String, Result<Vec<Release>, String>),
     NixInstalled(Option<nixos::Installed>),
     NixResults(u64, Result<(Vec<nixos::Pkg>, Option<String>), String>),
+    NixLooks(Vec<(String, nix::Look)>),
 }
 
 pub enum InstallSource {
@@ -933,9 +934,11 @@ impl App {
                 Bg::GhReleases(req, repo, res) => self.gh_releases(req, repo, res),
                 Bg::NixInstalled(i) => {
                     self.nix.installed = i;
-                    let n = self.nix.rows().len();
-                    self.nix.sel = self.nix.sel.min(n.saturating_sub(1));
+                    let rows = self.nix.rows();
+                    self.nix.sel = self.nix.sel.min(rows.len().saturating_sub(1));
+                    self.nix_spawn_looks(rows);
                 }
+                Bg::NixLooks(found) => self.nix.looks.extend(found),
                 Bg::NixResults(req, res) => self.nix_results(req, res),
             }
         }
@@ -2120,12 +2123,8 @@ impl App {
                         move_grid(&mut self.hub.sel, self.hub.items.len(), self.hub.cols, code);
                     }
                     Screen::Nix => {
-                        let n = self.nix.rows().len().saturating_sub(1);
-                        self.nix.sel = if down {
-                            (self.nix.sel + 1).min(n)
-                        } else {
-                            self.nix.sel.saturating_sub(1)
-                        };
+                        let n = self.nix.rows().len();
+                        move_grid(&mut self.nix.sel, n, self.nix.cols.max(1), code);
                     }
                     Screen::Updates => {
                         let n = self.upd.items.len().saturating_sub(1);

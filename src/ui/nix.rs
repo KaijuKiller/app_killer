@@ -4,8 +4,6 @@ use super::*;
 use crate::app::NixForm;
 use crate::nixos::Pkg;
 
-const NIX_BLUE: Color = Color::Rgb(82, 119, 195);
-
 pub(super) fn draw_nix(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
     let t = th();
     let (top, body, status, hints) = frame_rows(area);
@@ -136,55 +134,32 @@ pub(super) fn draw_nix(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits
             centered(list, 70, 2),
         );
     }
-    let vis = list.height as usize;
     app.nix.sel = app.nix.sel.min(n.saturating_sub(1));
-    if app.nix.sel < app.nix.scroll {
-        app.nix.scroll = app.nix.sel;
-    }
-    if vis > 0 && app.nix.sel >= app.nix.scroll + vis {
-        app.nix.scroll = app.nix.sel + 1 - vis;
-    }
-    let name_w = (list.width as usize / 3).clamp(14, 36);
-    for (r, (i, p)) in rows
-        .iter()
-        .enumerate()
-        .skip(app.nix.scroll)
-        .take(vis)
-        .enumerate()
-    {
-        let rr = Rect::new(list.x, list.y + r as u16, list.width, 1);
-        let sel = i == app.nix.sel;
-        let mut spans = vec![
-            marker(sel),
-            Span::styled(
-                format!("{:<w$} ", trunc(&p.attr, name_w), w = name_w),
-                st(t.white).add_modifier(BOLD),
-            ),
-            Span::styled(format!("{:<12} ", trunc(&p.version, 12)), st(t.dim)),
-        ];
-        let mut used = 2 + name_w + 1 + 13;
-        if let Some(s) = app.nix.state_of(p) {
-            let b = format!("[{s}] ");
-            used += b.width();
-            spans.push(Span::styled(b, st(NIX_BLUE).add_modifier(BOLD)));
-        }
-        if p.unfree {
-            used += 9;
-            spans.push(Span::styled("[unfree] ", st(t.bright)));
-        }
-        spans.push(Span::styled(
-            trunc(&p.description, (list.width as usize).saturating_sub(used)),
-            st(t.fg),
-        ));
-        row(f, rr, sel, Line::from(spans), hits, Some(Hit::NixRow(i)));
-    }
+    let tiles = app.nix_tiles();
+    let items: Vec<&AppEntry> = tiles.iter().collect();
+    let sh = sharp!(app);
+    app.nix.cols = draw_grid(
+        f,
+        list,
+        &items,
+        app.nix.sel,
+        &mut app.nix.scroll,
+        hits,
+        Hit::NixRow,
+        !app.nix.searching,
+        sh,
+    );
 
     // Details of the selected package.
     let dy = list.bottom();
     let dr = Rect::new(body.x, dy, body.width, detail_h);
     fill(f, dr, Style::new().bg(t.bg));
     if let Some(p) = rows.get(app.nix.sel) {
-        section(f, Rect::new(dr.x, dr.y, dr.width, 1), &p.attr, &p.license);
+        let title = match tiles.get(app.nix.sel) {
+            Some(e) if !e.name.eq_ignore_ascii_case(&p.attr) => format!("{} ({})", e.name, p.attr),
+            _ => p.attr.clone(),
+        };
+        section(f, Rect::new(dr.x, dr.y, dr.width, 1), &title, &p.license);
         let mut lines: Vec<Line> = Vec::new();
         let text = if p.long_description.is_empty() {
             p.description.clone()
@@ -236,9 +211,9 @@ pub(super) fn draw_nix(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits
     if let Some(note) = &app.nix.note {
         line_at(
             f,
-            list.x,
-            list.bottom().saturating_sub(1),
-            list.width,
+            body.x + 1,
+            body.y + 1,
+            body.width.saturating_sub(2),
             Line::styled(format!("ⓘ {note}"), st(t.dim)),
         );
     }
@@ -275,7 +250,7 @@ pub(super) fn draw_nix(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits
         "nixos",
         &[
             ("/", "Search"),
-            ("↑↓", "Move"),
+            ("←↑↓→", "Move"),
             ("Enter", "Install / remove"),
             ("x", "Remove"),
             ("s", "Setup"),

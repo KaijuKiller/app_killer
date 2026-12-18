@@ -2,10 +2,15 @@
 //! The NixOS packages screen: search nixpkgs, install for everyone or just for you,
 //! and remove what app_killer installed.
 use super::{App, Bg, Confirmed, Hit, Modal, Screen, Suspend};
-use crate::model::{AppEntry, Kind};
+use crate::icons::{load_pixels, IconIndex};
+use crate::model::{AppEntry, Kind, Pixels};
 use crate::nixos::{self, Installed, Pkg};
+use crate::scan::{ICON_H, ICON_W};
 use crate::system::UninstallPlan;
 use crossterm::event::{KeyCode, KeyEvent};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 #[derive(Default)]
 pub struct NixState {
@@ -23,6 +28,39 @@ pub struct NixState {
     pub req: u64,
     /// What's installed for everyone and just for you, loaded in the background.
     pub installed: Option<Installed>,
+    /// Icons found in the icon theme, by attribute name.
+    pub looks: HashMap<String, Look>,
+    /// Columns of the grid in the last frame.
+    pub cols: usize,
+}
+
+/// A package's icon from the icon theme.
+#[derive(Clone)]
+pub struct Look {
+    pub path: PathBuf,
+    pub icon: Option<Pixels>,
+}
+
+/// The icon theme index, built once (the first time it's needed, off the UI thread).
+fn icon_index() -> &'static IconIndex {
+    static INDEX: OnceLock<IconIndex> = OnceLock::new();
+    INDEX.get_or_init(IconIndex::build)
+}
+
+/// Look up icons for packages: the menu entry's icon name, then the package name.
+fn find_looks(pkgs: Vec<Pkg>) -> Vec<(String, Look)> {
+    let idx = icon_index();
+    pkgs.into_iter()
+        .filter_map(|p| {
+            let last = p.attr.rsplit('.').next().unwrap_or(&p.attr).to_string();
+            let path = [&p.icon_name, &p.pname, &last]
+                .iter()
+                .filter(|n| !n.is_empty())
+                .find_map(|n| idx.find(n))?;
+            let icon = load_pixels(&path, ICON_W, ICON_H);
+            Some((p.attr, Look { path, icon }))
+        })
+        .collect()
 }
 
 /// The install dialog. Rows: 0 for everyone, 1 just for me, 2 install, 3 cancel.
@@ -154,9 +192,80 @@ impl App {
             Ok((items, note)) => {
                 self.nix.results = items;
                 self.nix.note = note;
+                self.nix_spawn_looks(self.nix.results.clone());
             }
             Err(e) => self.nix.error = Some(e),
         }
+    }
+
+    /// Find icons for packages that don't have one yet, in the background.
+    pub(super) fn nix_spawn_looks(&self, pkgs: Vec<Pkg>) {
+        let todo: Vec<Pkg> = pkgs
+            .into_iter()
+            .filter(|p| !self.nix.looks.contains_key(&p.attr))
+            .collect();
+        if todo.is_empty() {
+            return;
+        }
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(Bg::NixLooks(find_looks(todo)));
+        });
+    }
+
+    /// The installed app (from the scan) that a package provides, if any.
+    fn nix_app_for(&self, p: &Pkg) -> Option<&AppEntry> {
+        self.apps.iter().find(|a| {
+            a.nix.as_ref().is_some_and(|n| match &n.origin {
+                nixos::Origin::Managed(attr) => *attr == p.attr,
+                nixos::Origin::Profile(el, _) => {
+                    (!el.attr.is_empty() && el.attr == p.attr) || el.name == p.attr
+                }
+                _ => false,
+            })
+        })
+    }
+
+    /// The packages shown, as tiles: the installed app's name and icon when there is one,
+    /// else the name from the package's menu entry and an icon from the icon theme.
+    pub fn nix_tiles(&self) -> Vec<AppEntry> {
+        self.nix
+            .rows()
+            .iter()
+            .map(|p| {
+                let app = self.nix_app_for(p);
+                let name = app
+                    .map(|a| a.name.clone())
+                    .or_else(|| (!p.app_name.is_empty()).then(|| p.app_name.clone()))
+                    .unwrap_or_else(|| p.attr.clone());
+                let mut e = AppEntry::new(name, Kind::Nixpkgs);
+                e.id = p.attr.clone();
+                e.summary = if p.description.is_empty() {
+                    app.map(|a| a.summary.clone()).unwrap_or_default()
+                } else {
+                    p.description.clone()
+                };
+                match (
+                    app.filter(|a| a.icon_path.is_some()),
+                    self.nix.looks.get(&p.attr),
+                ) {
+                    (Some(a), _) => {
+                        e.icon_path = a.icon_path.clone();
+                        e.icon = a.icon.clone();
+                    }
+                    (None, Some(l)) => {
+                        e.icon_path = Some(l.path.clone());
+                        e.icon = l.icon.clone();
+                    }
+                    _ => {}
+                }
+                e.hub.version = p.version.clone();
+                e.hub.state = self.nix.state_of(p);
+                e.hub.installed = e.hub.state.is_some();
+                e.hub.unfree = p.unfree;
+                e
+            })
+            .collect()
     }
 
     fn nix_selected(&self) -> Option<Pkg> {
@@ -346,15 +455,9 @@ impl App {
             KeyCode::Char('d') => self.go(Screen::Downloads),
             KeyCode::Char('u') => self.open_updates(),
             KeyCode::Char('o') => self.activate(Hit::TopOptions),
-            KeyCode::Up | KeyCode::Char('k') => self.nix.sel = self.nix.sel.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.nix.sel = (self.nix.sel + 1).min(n.saturating_sub(1))
+            code => {
+                super::move_grid(&mut self.nix.sel, n, self.nix.cols.max(1), code);
             }
-            KeyCode::PageUp => self.nix.sel = self.nix.sel.saturating_sub(10),
-            KeyCode::PageDown => self.nix.sel = (self.nix.sel + 10).min(n.saturating_sub(1)),
-            KeyCode::Home | KeyCode::Char('g') => self.nix.sel = 0,
-            KeyCode::End | KeyCode::Char('G') => self.nix.sel = n.saturating_sub(1),
-            _ => {}
         }
     }
 

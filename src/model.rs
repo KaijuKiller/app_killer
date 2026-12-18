@@ -12,6 +12,8 @@ pub enum Kind {
     /// Installed by app_killer from a GitHub release (not an AppImage).
     GitHub,
     Flathub,
+    /// A package in nixpkgs (the NixOS screen).
+    Nixpkgs,
 }
 
 impl Kind {
@@ -23,6 +25,7 @@ impl Kind {
             Kind::Snap => Color::Rgb(210, 105, 30),
             Kind::GitHub => Color::Rgb(110, 110, 120),
             Kind::Flathub => Color::Rgb(90, 90, 100),
+            Kind::Nixpkgs => Color::Rgb(82, 119, 195),
         }
     }
     pub const LOCAL: [Kind; 4] = [Kind::Native, Kind::Flatpak, Kind::AppImage, Kind::Snap];
@@ -36,6 +39,7 @@ impl Kind {
             Kind::Snap => "Snap",
             Kind::GitHub => "GitHub",
             Kind::Flathub => "Flathub",
+            Kind::Nixpkgs => "nixpkgs",
         }
     }
 }
@@ -51,6 +55,10 @@ pub struct HubMeta {
     pub rating: f64,
     pub icon_url: Option<String>,
     pub installed: bool,
+    /// nixpkgs: the package's version, and who it's installed for.
+    pub version: String,
+    pub state: Option<&'static str>,
+    pub unfree: bool,
 }
 
 #[derive(Clone, Debug)]
