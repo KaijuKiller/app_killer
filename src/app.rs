@@ -18,6 +18,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+mod flatpak;
+pub use flatpak::installed as flatpak_installed;
 mod nix;
 pub use nix::{NixForm, NixState};
 
@@ -201,12 +203,18 @@ pub enum Confirmed {
     Update(UpdatePlan),
     /// Add app_killer's NixOS module to configuration.nix and rebuild.
     NixSetup,
+    /// Switch on Entropy_OS's Flatpak setting (app/flatpak.rs).
+    FlatpakSetup,
+    /// Switch it off again.
+    FlatpakOff,
 }
 
 /// A row of the Options screen.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OptItem {
     Flathub,
+    /// Flatpak itself: on, or set it up (app/flatpak.rs).
+    Flatpak,
     Theme,
     AutoUpdate,
     SideMenu,
@@ -677,6 +685,8 @@ impl App {
             return;
         }
         self.go(Screen::Flathub);
+        // Browsing works without Flatpak, but nothing could be installed: ask now.
+        self.flatpak_missing();
         if self.hub.items.is_empty() && !self.hub.loading {
             self.hub_reload();
         }
@@ -808,6 +818,7 @@ impl App {
     pub fn option_items(&self) -> Vec<OptItem> {
         let mut v = vec![
             OptItem::Flathub,
+            OptItem::Flatpak,
             OptItem::Theme,
             OptItem::AutoUpdate,
             OptItem::SideMenu,
@@ -1522,6 +1533,9 @@ impl App {
             self.toast(format!("Not a Flatpak file: {}", path.display()));
             return;
         };
+        if self.flatpak_missing() {
+            return;
+        }
         if !path.exists() {
             self.message(
                 "File not found",
@@ -1877,6 +1891,7 @@ impl App {
                     "Flathub disabled"
                 });
             }
+            OptItem::Flatpak => self.flatpak_option(),
             OptItem::Theme => self.cycle_theme(1),
             OptItem::NixSearch => {
                 self.cfg.nix_search_local = !self.cfg.nix_search_local;
@@ -2047,6 +2062,14 @@ impl App {
                 action: Confirmed::NixSetup,
                 ..
             } => self.nix_do_setup(),
+            Modal::Confirm {
+                action: Confirmed::FlatpakSetup,
+                ..
+            } => self.flatpak_do_setup(true),
+            Modal::Confirm {
+                action: Confirmed::FlatpakOff,
+                ..
+            } => self.flatpak_do_setup(false),
             Modal::PathInput(s) => self.handle_drop(&s),
             Modal::Install(f) => self.modal = Modal::Install(f),
             _ => {}

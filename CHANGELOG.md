@@ -7,6 +7,13 @@ All notable changes to this project are documented here. The format follows
 ## [0.8.0] - 2026-12-18
 
 ### Added
+- **Setting up Flatpak.** If Flatpak isn't installed, opening Flathub or
+  dropping a `.flatpak` file says so and offers to set it up. On Entropy_OS
+  one button does it (admin password; the system rebuilds and adds Flathub
+  for everyone); on other NixOS systems it shows the line for
+  `configuration.nix`; elsewhere, the install command for the system's
+  package manager. Options has a **Flatpak** line too: set it up, or on
+  Entropy_OS turn it off again.
 - **NixOS support.** Press `n` (or click **❄ NixOS**) to search nixpkgs and
   install packages without editing a `.nix` file.
   - **Same look:** packages appear as tiles in a grid, like the main screen

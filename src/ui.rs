@@ -2242,6 +2242,21 @@ fn draw_options(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             Span::styled("(connects to flathub.org)", st(t.dim)),
         ]),
     );
+    let fp = if crate::app::flatpak_installed() {
+        vec![
+            Span::styled("Flatpak    ", st(t.white)),
+            Span::styled("on", st(t.bright).add_modifier(BOLD)),
+            Span::styled("  (Enter: turn off or details)", st(t.dim)),
+        ]
+    } else {
+        vec![
+            Span::styled("Flatpak    ", st(t.white)),
+            Span::styled("not installed", st(t.dim)),
+            Span::styled("  Set up… ", st(t.bright).add_modifier(BOLD)),
+            Span::styled("(Enter)", st(t.dim)),
+        ]
+    };
+    put(f, hits, &mut y, idx_of(OptItem::Flatpak), Line::from(fp));
     let cur = theme::index_of(&app.cfg.theme);
     let all = theme::all();
     let mut tl = vec![
@@ -2552,8 +2567,12 @@ fn draw_modal(f: &mut Frame, area: Rect, app: &mut App, hits: &mut Hits) {
             action,
         } => {
             let yes_style = match action {
-                Confirmed::Update(_) | Confirmed::NixSetup => primary_style(),
-                Confirmed::Uninstall(..) => Style::new().bg(t.danger).fg(t.accent_fg),
+                Confirmed::Update(_) | Confirmed::NixSetup | Confirmed::FlatpakSetup => {
+                    primary_style()
+                }
+                Confirmed::Uninstall(..) | Confirmed::FlatpakOff => {
+                    Style::new().bg(t.danger).fg(t.accent_fg)
+                }
             };
             let h = Paragraph::new(body.clone())
                 .wrap(Wrap { trim: false })
